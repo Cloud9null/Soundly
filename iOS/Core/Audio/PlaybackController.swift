@@ -11,6 +11,8 @@ final class PlaybackController {
     private(set) var audio = AudioObservation()
     private(set) var busy = false
     var error: String?
+    private(set) var sleepDeadline: Date?
+    private var sleepTask: Task<Void, Never>?
     private(set) var routeEvents:[AudioRouteEvent] = []
     private let transport = AudioTransport()
     private var operation: Task<Void,Never>?
@@ -62,6 +64,27 @@ final class PlaybackController {
         queue.replace(tracks,starting:song.id)
         if let shuffle { queue.shuffle = shuffle }
         load()
+    }
+    func playNext(_ song: Song) {
+        guard current != nil, song.available else { return }
+        queue.insertNext(Self.track(song))
+        persist()
+    }
+
+    func setSleepTimer(minutes: Int?) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepDeadline = nil
+        guard let minutes, (1...120).contains(minutes) else { return }
+        sleepDeadline = Date().addingTimeInterval(Double(minutes * 60))
+        sleepTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(minutes * 60)) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.sleepDeadline = nil
+            self.sleepTask = nil
+            self.pause()
+        }
     }
     private static func track(_ song:Song) -> PlaybackTrack {
         PlaybackTrack(id:song.id,filename:song.filename,title:song.title,artist:song.artist,album:song.album,artwork:song.artwork,sourceQuality:song.quality)
@@ -127,7 +150,8 @@ final class PlaybackController {
         }
         lastConfigured = Date()
         submit({ [transport, settings] in await transport.setSettings(settings); _ = try await transport.load(track,position:position,autoplay:autoplay) },onSuccess: { [weak self] in
-            guard autoplay, recordPlay, let context = self?.context else { return }
+            guard autoplay, recordPlay, let context = self?.context,
+                  UserDefaults.standard.object(forKey: "rememberListeningHistory") as? Bool != false else { return }
             let id = track.id
             var q = FetchDescriptor<Song>(predicate:#Predicate { $0.id == id }); q.fetchLimit = 1
             if let song = try? context.fetch(q).first {
@@ -147,9 +171,12 @@ final class PlaybackController {
             await previous?.value
             var succeeded = false
             do { try await action(); succeeded = true }
-            catch {
+            catch let policy as AudioOutputPolicyError {
+                await transport.holdAfterPolicyRejection()
+                if token == self.revision { self.error = policy.localizedDescription }
+            } catch {
                 await transport.stop()
-                self.error = "Playback could not start or continue: \(error.localizedDescription)"
+                if token == self.revision { self.error = "Playback could not start or continue: \(error.localizedDescription)" }
             }
             guard token == revision else { return }
             audio = await transport.observation()

@@ -83,6 +83,7 @@ struct CoverView: View {
     var size: CGFloat = 56
     var cornerRadius:CGFloat? = nil
     var fitArtwork = false
+    var width: CGFloat? = nil
     @State private var image: UIImage?
     var body: some View {
         ZStack {
@@ -93,7 +94,7 @@ struct CoverView: View {
                 Image(systemName: "waveform").font(.system(size: size * 0.35)).foregroundStyle(.tint)
             }
         }
-        .frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:cornerRadius ?? size * 0.13))
+        .frame(width:width ?? size,height:size).clipShape(RoundedRectangle(cornerRadius:cornerRadius ?? size * 0.13))
         .accessibilityHidden(true)
         .task(id:artwork) {
             image = nil

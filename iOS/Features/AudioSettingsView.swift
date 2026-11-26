@@ -34,10 +34,11 @@ struct AudioSettings: Codable, Equatable, Sendable {
     var usbRate: USBRate = .source
     var buffer: Buffer = .automatic
     var preferDirect = true
+    var requireNativeUSB = false
     static let frequencies: [Float] = [60, 250, 1000, 4000, 12000]
 
     private enum CodingKeys: String, CodingKey {
-        case integrity, equalizer, gains, usbRate, buffer, preferDirect
+        case integrity, equalizer, gains, usbRate, buffer, preferDirect, requireNativeUSB
     }
 
     init() {}
@@ -50,11 +51,13 @@ struct AudioSettings: Codable, Equatable, Sendable {
         usbRate = try values.decodeIfPresent(USBRate.self, forKey: .usbRate) ?? usbRate
         buffer = try values.decodeIfPresent(Buffer.self, forKey: .buffer) ?? buffer
         preferDirect = try values.decodeIfPresent(Bool.self, forKey: .preferDirect) ?? preferDirect
+        requireNativeUSB = try values.decodeIfPresent(Bool.self, forKey: .requireNativeUSB) ?? requireNativeUSB
     }
 
     var processing: Bool { !integrity && equalizer && gains.contains { $0 != 0 } }
 
     var usesDirectPath: Bool { integrity || preferDirect }
+    var enforcesNativeUSB: Bool { integrity && requireNativeUSB }
 
     func requestedRate(source: Double, usb: Bool) -> Double {
         guard !integrity, usb, usbRate != .source else { return source }
@@ -96,11 +99,14 @@ struct AudioSettingsView: View {
                 Toggle("Prefer direct audio path", isOn: Binding(
                     get: { settings.usesDirectPath }, set: { settings.preferDirect = $0 }
                 )).disabled(settings.integrity || settings.processing)
+                Toggle("Require native USB playback", isOn: Binding(
+                    get: { settings.enforcesNativeUSB }, set: { settings.requireNativeUSB = $0 }
+                )).disabled(!settings.integrity)
                 if settings != AudioSettings() {
                     Button("Restore default settings") { settings = AudioSettings() }
                 }
             } header: { Text("Signal integrity") } footer: {
-                Text("Integrity mode requests the source sample rate and bypasses EQ. The engine uses the system mixer when the source format and output interface are incompatible.")
+                Text("Integrity mode requests the source rate and bypasses EQ. The optional USB guard waits for a compatible lossless source, matched sample rate and channels, and a direct engine path.")
             }
 
             Section {
@@ -147,6 +153,7 @@ struct AudioSettingsView: View {
 
             Section("Observed output") {
                 LabeledContent("Route", value: playback.audio.route)
+                LabeledContent("Native USB guard", value: playback.settings.enforcesNativeUSB ? "On" : "Off")
                 LabeledContent("Requested rate", value: SignalPathView.rate(report.requestedRate))
                 LabeledContent("Output sample rate", value: SignalPathView.rate(report.outputRate))
                 LabeledContent("Effective I/O buffer", value: SignalPathView.milliseconds(report.bufferDuration))

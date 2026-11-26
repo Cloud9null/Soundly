@@ -33,6 +33,9 @@ final class ExpansionTests:XCTestCase {
         XCTAssertEqual(settings.usbRate, .source)
         XCTAssertEqual(settings.buffer, .automatic)
         XCTAssertTrue(settings.usesDirectPath)
+        XCTAssertFalse(settings.enforcesNativeUSB)
+        settings.requireNativeUSB = true
+        XCTAssertFalse(settings.enforcesNativeUSB)
 
         settings.usbRate = .standard
         settings.buffer = .stable
@@ -42,6 +45,7 @@ final class ExpansionTests:XCTestCase {
         settings.preferDirect = false
         XCTAssertEqual(settings.requestedRate(source: 96_000, usb: true), 96_000)
         XCTAssertTrue(settings.usesDirectPath)
+        XCTAssertTrue(settings.enforcesNativeUSB)
         XCTAssertFalse(settings.processing)
         XCTAssertEqual(try JSONDecoder().decode(AudioSettings.self, from: JSONEncoder().encode(settings)), settings)
     }

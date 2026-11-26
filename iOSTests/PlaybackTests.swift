@@ -28,6 +28,28 @@ final class PlaybackQueueTests: XCTestCase {
         let songs = tracks(); queue.replace(songs,starting:songs[1].id); queue.repeatMode = .all; queue.shuffle = true
         XCTAssertEqual(try JSONDecoder().decode(PlaybackQueue.self,from:JSONEncoder().encode(queue)),queue)
     }
+    func testPlayNextMovesExistingTracksAndTakesPriorityOverShuffle() throws {
+        let songs = tracks()
+        var queue = PlaybackQueue()
+        queue.replace(songs, starting: songs[1].id)
+        queue.shuffle = true
+        queue.insertNext(songs[0])
+        queue.insertNext(songs[2])
+        XCTAssertEqual(queue.current, songs[1])
+        XCTAssertEqual(queue.tracks.map(\.id), [songs[1].id, songs[2].id, songs[0].id])
+
+        var restored = try JSONDecoder().decode(PlaybackQueue.self, from: JSONEncoder().encode(queue))
+        XCTAssertTrue(restored.advance(automatic: true))
+        XCTAssertEqual(restored.current, songs[2])
+        XCTAssertTrue(restored.advance(automatic: true))
+        XCTAssertEqual(restored.current, songs[0])
+    }
+
+    func testLegacyQueueLoadsWithoutPriorityField() throws {
+        let data = Data(#"{"tracks":[],"index":0,"repeatMode":"off","shuffle":false}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(PlaybackQueue.self, from: data), PlaybackQueue())
+    }
+
     func testSeekBoundsRejectInvalidTimes() {
         XCTAssertEqual(AudioTransport.frame(.nan,rate:44100,length:100),0)
         XCTAssertEqual(AudioTransport.frame(-4,rate:44100,length:100),0)

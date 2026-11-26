@@ -71,7 +71,10 @@ import XCTest
         app.buttons["playbackMenu"].tap()
         app.buttons["Player appearance"].tap()
         XCTAssertTrue(app.navigationBars["Player appearance"].waitForExistence(timeout:5))
-        XCTAssertTrue(app.descendants(matching:.any)["playerBackdropPicker"].exists)
+        XCTAssertTrue(app.descendants(matching:.any)["playerLayoutPicker"].exists)
+        let backdrop = app.descendants(matching:.any)["playerBackdropPicker"]
+        if !backdrop.exists { app.collectionViews.firstMatch.swipeUp() }
+        XCTAssertTrue(backdrop.exists)
         capture(app,"Waveform color and player background controls")
     }
     func testDuplicateScanReviewAndRemoval() {

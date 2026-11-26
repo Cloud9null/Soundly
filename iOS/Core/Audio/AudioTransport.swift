@@ -166,9 +166,42 @@ actor AudioTransport {
                 try configureOutput(file)
             }
         }
+        if settings.enforcesNativeUSB {
+            try verifyNativeUSB()
+        }
         try engine.start()
         schedule()
         player.play(); playing = true
+    }
+
+    private func verifyNativeUSB() throws {
+        let session = AVAudioSession.sharedInstance()
+        let outputs = session.currentRoute.outputs
+        guard outputs.count == 1, outputs.first?.portType == .usbAudio else {
+            throw AudioOutputPolicyError.usbRequired
+        }
+        guard sourceInfo.lossless == true, let source = sourceInfo.pcm, let depth = source.bitDepth,
+              (source.representation == .signedInteger && depth <= 24)
+              || (source.representation == .floatingPoint && depth == 32) else {
+            throw AudioOutputPolicyError.sourceUnsupported
+        }
+        let hardware = engine.outputNode.outputFormat(forBus: 0)
+        guard session.sampleRate == source.sampleRate, hardware.sampleRate == source.sampleRate else {
+            throw AudioOutputPolicyError.rateMismatch(source.sampleRate, session.sampleRate, hardware.sampleRate)
+        }
+        guard session.outputNumberOfChannels == source.channels, Int(hardware.channelCount) == source.channels,
+              graphPath == .direct else {
+            throw AudioOutputPolicyError.directPathUnavailable
+        }
+    }
+
+    func holdAfterPolicyRejection() {
+        pause()
+        engine.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        active = false
+        configured = false
+        graphPath = .unknown
     }
 
     private func schedule() {
@@ -259,6 +292,25 @@ actor AudioTransport {
             value.signalPath.snapshot.route = LiveSignalPath.route(value.routeTypes)
         }
         return value
+    }
+}
+
+enum AudioOutputPolicyError: LocalizedError {
+    case usbRequired, sourceUnsupported, directPathUnavailable
+    case rateMismatch(Double, Double, Double)
+
+    var errorDescription: String? {
+        switch self {
+        case .usbRequired:
+            "Native USB playback is enabled. Connect a USB DAC or turn off the USB guard under Audio & Playback."
+        case .sourceUnsupported:
+            "The USB guard requires known lossless PCM that fits the engine’s 32-bit float decoder."
+        case let .rateMismatch(source, session, interface):
+            String(format: "USB rate mismatch. Source %.1f kHz · iOS session %.1f kHz · output interface %.1f kHz.",
+                   source / 1000, session / 1000, interface / 1000)
+        case .directPathUnavailable:
+            "The USB guard requires matching channel counts and a compatible direct playback path."
+        }
     }
 }
 

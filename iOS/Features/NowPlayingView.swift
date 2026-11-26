@@ -12,6 +12,8 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.soundlySurface) private var surface
+    @AppStorage("playerLayout") private var layout: PlayerLayout = .artwork
+    @AppStorage("playerTimeStyle") private var timeStyle = "Remaining"
     @AppStorage("visualizerStyle") private var visualizerStyle = "Flow"
     @AppStorage("playerBackdrop") private var backdrop = "Artwork"
     @State private var position = 0.0
@@ -28,13 +30,9 @@ struct NowPlayingView: View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing:0) {
-                    artworkPanel(in: geometry.size).padding(.bottom, 22)
+                    artworkPanel(in: geometry.size).padding(.bottom, layout == .compact ? 14 : 22)
                     trackInformation
-                    VStack(spacing:14) {
-                        progress
-                        transport
-                    }.padding(.vertical,12)
-                        .accessibilityElement(children:.contain).accessibilityIdentifier("playbackDeck").padding(.top,18)
+                    playbackDeck
                     if let error = playback.error { Text(error).font(.footnote).foregroundStyle(.red).padding(.top,12) }
                 }.frame(maxWidth:520).padding(.horizontal,24).padding(.top,18).padding(.bottom,16)
                     .frame(maxWidth:.infinity,minHeight:geometry.size.height,alignment:.top)
@@ -65,9 +63,26 @@ struct NowPlayingView: View {
         .onChange(of:playback.audio.elapsed) { _, value in if !dragging { position = value } }
         .task(id:playback.current?.id) { position = playback.audio.elapsed; favorite = songModel()?.favorite ?? false }
     }
+    private var playbackDeck: some View {
+        VStack(spacing: layout == .compact ? 8 : 14) {
+            progress
+            transport
+        }.padding(.vertical, layout == .compact ? 6 : 12)
+            .padding(.horizontal, layout == .studio ? 14 : 0)
+            .background {
+                if layout == .studio {
+                    RoundedRectangle(cornerRadius: 22).fill(.regularMaterial)
+                }
+            }
+            .accessibilityElement(children: .contain).accessibilityIdentifier("playbackDeck")
+            .padding(.top, layout == .compact ? 10 : 18)
+    }
+
     private func artworkPanel(in size: CGSize) -> some View {
         let side = coverSize(size)
-        let panelWidth = textSize.isAccessibilitySize && lyrics ? min(460, size.width - 48) : side
+        let availableWidth = max(1, min(460, size.width - 48))
+        let gallery = layout == .gallery && !textSize.isAccessibilitySize
+        let panelWidth = (textSize.isAccessibilitySize && lyrics) || gallery ? availableWidth : side
         let panelHeight = textSize.isAccessibilitySize && lyrics ? max(220, side) : side
         func turn(from angle: Double) -> AnyTransition {
             guard !reduceMotion else { return .identity }
@@ -80,7 +95,8 @@ struct NowPlayingView: View {
                 LyricsView(showArtwork: { setLyrics(false) }).transition(turn(from: -78))
             } else {
                 Button { artwork = true } label: {
-                    CoverView(artwork: playback.current?.artwork, size: side, cornerRadius: 20, fitArtwork: true)
+                    CoverView(artwork: playback.current?.artwork, size: side, cornerRadius: 20,
+                              fitArtwork: true, width: panelWidth)
                 }.buttonStyle(.plain)
                     .accessibilityLabel("View full-screen artwork")
                     .accessibilityIdentifier("expandArtwork").disabled(playback.current == nil)
@@ -101,7 +117,13 @@ struct NowPlayingView: View {
     private func coverSize(_ size:CGSize)->CGFloat {
         if textSize.isAccessibilitySize { return min(180,max(100,size.width*0.45)) }
         // Reserve room for a two-line title and accessible controls; the artwork remains square.
-        return max(120,min(min(size.width-48,max(120,size.height-340)),460))
+        let standard = max(120, min(min(size.width - 48, max(120, size.height - 340)), 460))
+        switch layout {
+        case .artwork: return standard
+        case .studio: return min(standard * 0.78, max(120, standard - 26))
+        case .compact: return min(standard, 166)
+        case .gallery: return min(standard, 300)
+        }
     }
     private var ambient:some View {
         GeometryReader { geometry in
@@ -187,7 +209,7 @@ struct NowPlayingView: View {
                     }.onEnded { _ in
                         guard dragging else { return };playback.seek(position);dragging = false
                     })
-            }.frame(height:44).accessibilityElement(children:.ignore)
+            }.frame(height: layout == .studio ? 58 : 44).accessibilityElement(children:.ignore)
                 .accessibilityLabel("Playback position").accessibilityValue(Self.time(position)+" of "+Self.time(playback.audio.duration))
                 .accessibilityIdentifier("waveformScrubber")
                 .accessibilityAdjustableAction { direction in
@@ -197,7 +219,10 @@ struct NowPlayingView: View {
                     position = max(0,min(playback.audio.duration,position+step));playback.seek(position)
                 }
             HStack {
-                Text(Self.time(position));Spacer();Text("−"+Self.time(max(0,playback.audio.duration-position)))
+                Text(Self.time(position))
+                Spacer()
+                Text(timeStyle == "Total" ? Self.time(playback.audio.duration)
+                     : "−" + Self.time(max(0, playback.audio.duration - position)))
             }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
         }
     }
@@ -234,6 +259,15 @@ struct NowPlayingView: View {
                 Button("Add to playlist", systemImage: "text.badge.plus") { playlistSong = songModel() }
                     .disabled(playback.current == nil)
                 Button("Audio quality",systemImage:"waveform") { quality = true }
+                Menu("Sleep timer", systemImage: "moon.zzz") {
+                    if let deadline = playback.sleepDeadline {
+                        Text("Pauses at " + deadline.formatted(date: .omitted, time: .shortened))
+                        Button("Cancel timer", role: .destructive) { playback.setSleepTimer(minutes: nil) }
+                    }
+                    ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
+                        Button("\(minutes) minutes") { playback.setSleepTimer(minutes: minutes) }
+                    }
+                }.disabled(playback.current == nil)
                 Button("Stop playback",systemImage:"stop") { playback.stop() }
                     .disabled(playback.current == nil)
             } label: { Image(systemName:"ellipsis").font(.title3).frame(width:44,height:44) }

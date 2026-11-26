@@ -14,6 +14,7 @@ struct SignalPathView: View {
                 Label(report.rateSummary,systemImage:"waveform.path").font(.headline).accessibilityIdentifier("rateSummary")
                 Text(report.rateComparison).font(.subheadline.monospaced()).accessibilityIdentifier("outputRateComparison")
                 outputSummary
+                integrityChecks
                 if showsAudioSettings {
                     NavigationLink {
                         AudioSettingsView()
@@ -87,6 +88,28 @@ struct SignalPathView: View {
             }.padding()
         }.soundlySurface().navigationTitle("Signal Path").navigationBarTitleDisplayMode(.inline)
     }
+    private var integrityChecks: some View {
+        DisclosureGroup("Integrity checks") {
+            let active = snapshot.sessionIsActive
+            LabeledContent("Source codec", value: snapshot.sourceIsLossless.map { $0 ? "Lossless" : "Lossy" } ?? "Unknown")
+            LabeledContent("Optional processing", value: !active ? "Unknown" :
+                           snapshot.processing == .bypassed ? "Bypassed" : snapshot.processing == .applied ? "Active" : "Unknown")
+            LabeledContent("App gain", value: active ? snapshot.engineGain.map { $0 == 1 ? "Unity" : "Adjusted" } ?? "Unknown" : "Unknown")
+            LabeledContent("Main mixer", value: active ? mixerCheck : "Unknown")
+            LabeledContent("USB guard", value: playback.settings.enforcesNativeUSB ? "Required" : "Off")
+            LabeledContent("Physical sample comparison", value: "Requires external capture")
+        }.font(.subheadline).padding(16)
+            .background(.tint.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var mixerCheck: String {
+        switch report.graphPath {
+        case .direct: "Bypassed"
+        case .equalizer, .systemMixer: "In path"
+        case .unknown: "Unknown"
+        }
+    }
+
     private var outputSummary:some View {
         VStack(alignment:.leading,spacing:12) {
             Label("What reaches the output",systemImage:"hifispeaker.fill").font(.headline)

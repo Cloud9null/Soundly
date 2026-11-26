@@ -343,6 +343,8 @@ enum PlayerBackdrop {
     }
 }
 struct VisualizerSettingsView:View {
+    @AppStorage("playerLayout") private var layout: PlayerLayout = .artwork
+    @AppStorage("playerTimeStyle") private var timeStyle = "Remaining"
     @AppStorage("visualizerStyle") private var style = "Flow"
     @AppStorage("visualizerColor") private var tint = "Mint"
     @AppStorage("visualizerRhythm") private var rhythm: WaveformRhythm = .balanced
@@ -359,6 +361,16 @@ struct VisualizerSettingsView:View {
     }
     var body:some View {
         Form {
+            Section("Layout") {
+                Picker("Player style", selection: $layout) {
+                    ForEach(PlayerLayout.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
+                }.accessibilityIdentifier("playerLayoutPicker")
+                Text(layout.description).font(.footnote).foregroundStyle(.secondary)
+                Picker("Right-hand time", selection: $timeStyle) {
+                    Text("Time remaining").tag("Remaining")
+                    Text("Total duration").tag("Total")
+                }
+            }
             Section("Waveform") {
                 SourceVisualizer(progress:0.55, allowMotion:false).frame(height:64)
                 Toggle("Move with the music", isOn: $motion)
