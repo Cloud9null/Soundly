@@ -6,8 +6,8 @@ enum WaveformRhythm: String, CaseIterable {
 
     var description: String {
         switch self {
-        case .balanced: "Follows bass and transients."
-        case .bass: "Makes low-frequency hits stand out."
+        case .balanced: "Tracks onsets across the bass and upper frequencies."
+        case .bass: "Responds to the attack of low-frequency hits."
         case .dynamics: "Follows changes in the track’s overall energy."
         }
     }
@@ -26,7 +26,7 @@ enum SourceEnvelope {
         func pulse(at seconds: Double, rhythm: WaveformRhythm = .balanced) -> CGFloat {
             switch rhythm {
             case .balanced: interpolate(pulses, at: seconds)
-            case .bass: min(1, 1.2 * interpolate(bass, at: seconds))
+            case .bass: interpolate(bass, at: seconds)
             case .dynamics: min(1, interpolate(levels, at: seconds) / CGFloat(energyScale))
             }
         }
@@ -63,7 +63,8 @@ enum SourceEnvelope {
         let bassAlpha = Float(1 - exp(-2 * Double.pi * 150 / format.sampleRate))
         var levels: [Float] = [], bass: [Float] = []
         var count = 0
-        var energy: Float = 0, bassEnergy: Float = 0
+        var energy: Float = 0, bassEnergy: Float = 0, upperEnergy: Float = 0
+        var upper: [Float] = []
         let channels = Int(format.channelCount)
         var low = [Float](repeating: 0, count: channels)
         while file.framePosition < file.length {
@@ -77,37 +78,53 @@ enum SourceEnvelope {
                     low[channel] += bassAlpha * (value - low[channel])
                     energy += value * value
                     bassEnergy += low[channel] * low[channel]
+                    let high = value - low[channel]
+                    upperEnergy += high * high
                 }
                 count += 1
                 if count == width {
                     levels.append(sqrt(energy / Float(count * channels)))
                     bass.append(sqrt(bassEnergy / Float(count * channels)))
+                    upper.append(sqrt(upperEnergy / Float(count * channels)))
                     count = 0
                     energy = 0
                     bassEnergy = 0
+                    upperEnergy = 0
                 }
             }
         }
         if count > 0 {
             levels.append(sqrt(energy / Float(count * channels)))
             bass.append(sqrt(bassEnergy / Float(count * channels)))
+            upper.append(sqrt(upperEnergy / Float(count * channels)))
         }
         let levelScale = max(0.0001, levels.max() ?? 0)
-        let bassScale = max(0.015, bass.max() ?? 0)
-        let baselineDecay = Float(exp(-interval / 0.18))
-        let releaseDecay = Float(exp(-interval / 0.11))
-        var baseline: Float = 0, pulse: Float = 0
-        let pulses = zip(levels, bass).map { level, low in
-            let signal = 0.36 * (level / levelScale) + 0.64 * (low / bassScale)
-            let accent = max(0, signal - baseline)
-            baseline = baselineDecay * baseline + (1 - baselineDecay) * signal
-            pulse = max(pulse * releaseDecay, min(1, 1.8 * accent + 0.18 * signal))
-            return pulse
+        let bassHits = onsets(bass, interval: interval, floor: max(0.012, levelScale * 0.12))
+        let upperHits = onsets(upper, interval: interval, floor: max(0.012, levelScale * 0.16))
+        let pulses = zip(bassHits, upperHits).map { low, high in
+            min(1, max(low * 0.82, high * 0.86) + min(low, high) * 0.22)
         }
-        return Analysis(
-            levels: levels, pulses: pulses, interval: interval,
-            bass: bass.map { $0 / bassScale }, energyScale: levelScale
-        )
+        return Analysis(levels: levels, pulses: pulses, interval: interval, bass: bassHits, energyScale: levelScale)
+    }
+
+    /// Measures positive amplitude changes in each audio band. Sustained notes settle and silence has no pulse.
+    static func onsets(_ band: [Float], interval: Double, floor: Float) -> [Float] {
+        guard interval.isFinite, interval > 0, !band.isEmpty else { return [] }
+        let scale = max(0.001, floor, band.max() ?? 0)
+        let follow = Float(1 - exp(-interval / 0.066))
+        let release = Float(exp(-interval / 0.082))
+        var baseline: Float = 0
+        var last: Float = 0
+        var pulse: Float = 0
+        return band.map { level in
+            let normalized = max(0, level / scale)
+            let rise = max(0, normalized - last)
+            let onset = rise > 0.025 ? min(1, 1.1 * rise + 1.35 * max(0, normalized - baseline)) : 0
+            baseline += follow * (normalized - baseline)
+            last = normalized
+            pulse = max(onset, pulse * release)
+            return pulse < 0.004 ? 0 : pulse
+        }
     }
     /// Area-weighted bins retain the timeline even when a very short file has fewer samples than pixels.
     static func display(_ samples:[Float],count:Int)->[CGFloat] {
@@ -126,6 +143,16 @@ enum SourceEnvelope {
         }
     }
 }
+private struct VisualizerAnalysis {
+    let trackID: UUID
+    let envelope: SourceEnvelope.Analysis
+    let display: [CGFloat]
+}
+
+@MainActor private enum VisualizerAnalysisCache {
+    static var recent: VisualizerAnalysis?
+}
+
 struct SourceVisualizer:View, @MainActor Animatable {
     var progress:Double = 0
     var allowMotion = true
@@ -141,8 +168,12 @@ struct SourceVisualizer:View, @MainActor Animatable {
     @AppStorage("waveformRed") private var red = 0.18
     @AppStorage("waveformGreen") private var green = 0.8
     @AppStorage("waveformBlue") private var blue = 0.72
-    @State private var samples: [CGFloat] = []
-    @State private var analysis: SourceEnvelope.Analysis?
+    @State private var decoded: VisualizerAnalysis?
+    private var currentAnalysis: VisualizerAnalysis? {
+        decoded?.trackID == playback.current?.id ? decoded : nil
+    }
+    private var samples: [CGFloat] { currentAnalysis?.display ?? [] }
+    private var analysis: SourceEnvelope.Analysis? { currentAnalysis?.envelope }
     private var colors:[Color] {
         switch tint {
         case "Custom": [Color(red:red,green:green,blue:blue)]
@@ -174,9 +205,12 @@ struct SourceVisualizer:View, @MainActor Animatable {
         }
         .accessibilityHidden(true)
         .task(id: "\(playback.current?.id.uuidString ?? "")-\(style == "Off")") {
-            samples = []
-            analysis = nil
+            decoded = nil
             guard style != "Off", let track = playback.current else { return }
+            if let cached = VisualizerAnalysisCache.recent, cached.trackID == track.id {
+                decoded = cached
+                return
+            }
             let work = Task.detached(priority: .utility) {
                 let root = try LibraryPaths.directory("Music")
                 let analysis = try SourceEnvelope.analyze(PrivateMusicFile.url(track.filename, in: root))
@@ -185,8 +219,9 @@ struct SourceVisualizer:View, @MainActor Animatable {
             do {
                 let result = try await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() })
                 guard !Task.isCancelled else { return }
-                analysis = result.0
-                samples = result.1
+                let cached = VisualizerAnalysis(trackID: track.id, envelope: result.0, display: result.1)
+                VisualizerAnalysisCache.recent = cached
+                decoded = cached
             } catch { /* The simple seek rail stays available. */ }
         }
     }
@@ -261,9 +296,9 @@ struct SourceVisualizer:View, @MainActor Animatable {
             }
             let values = samples.enumerated().map { index, amplitude in
                 let point = Double(index) / Double(max(1, samples.count - 1))
-                let distance = abs(point - fraction) / 0.23
-                let focus = CGFloat(max(0, 1 - distance))
-                return min(1, amplitude * (0.58 + 1.75 * pulse * (0.36 + 0.64 * focus)))
+                let distance = (point - fraction) / 0.075
+                let focus = CGFloat(exp(-0.5 * distance * distance))
+                return min(1, amplitude * (0.72 + 1.45 * pulse * focus))
             }
             var base = context
             base.opacity = scheme == .dark ? 0.32 : 0.26

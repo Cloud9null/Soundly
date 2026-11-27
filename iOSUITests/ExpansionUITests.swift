@@ -11,8 +11,11 @@ import XCTest
 
         let lyrics = app.buttons["openLyrics"]
         XCTAssertTrue(lyrics.waitForExistence(timeout: 10))
-        lyrics.tap()
+        app.buttons["expandArtwork"].tap()
         XCTAssertTrue(app.staticTexts["Synced Lyrics"].waitForExistence(timeout: 10))
+        let reader = app.descendants(matching: .any)["immersiveLyrics"].firstMatch
+        XCTAssertTrue(reader.exists)
+        XCTAssertGreaterThan(reader.frame.width, app.frame.width * 0.82)
         XCTAssertTrue(app.buttons["transportToggle"].isHittable)
         XCTAssertTrue(app.buttons["Opening line"].exists)
         app.buttons["Second line"].tap()

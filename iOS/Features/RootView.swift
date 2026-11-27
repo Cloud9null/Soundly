@@ -148,12 +148,13 @@ struct LibraryView: View {
     @State private var mode = "Songs"
     @State private var favorites = false
     @State private var availableOnly = false
+    @AppStorage("libraryArtworkGrid") private var artworkGrid = true
     @AppStorage("librarySortOrder") private var sort: LibrarySort = .title
     @State private var playlistAction: PlaylistEntryPoint?
     var body: some View {
         VStack(spacing:0) {
-            SongResults(search: search, mode: mode, favorites: favorites, availableOnly: availableOnly,
-                        sort: sort, select: select)
+            SongResults(search: search, mode: $mode, favorites: favorites, availableOnly: availableOnly,
+                        artworkGrid: artworkGrid, sort: sort, select: select)
             ImportStatusView().padding(.horizontal)
         }.soundlySurface().navigationTitle("Library").searchable(text:$search,prompt:"Songs, artists or albums")
         .toolbar {
@@ -174,6 +175,7 @@ struct LibraryView: View {
                 Menu("Filter",systemImage:"line.3.horizontal.decrease") {
                     Toggle("Favorites only",isOn:$favorites)
                     Toggle("Available files only", isOn: $availableOnly)
+                    Toggle("Artwork grid for albums and artists", isOn: $artworkGrid)
                     Picker("Sort", selection: $sort) {
                         ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -212,7 +214,8 @@ struct SongResults: View {
     @Environment(\.modelContext) private var context
     @Environment(PlaybackController.self) private var playback
     @Query private var songs: [Song]
-    let mode: String
+    @Binding var mode: String
+    let artworkGrid: Bool
     let search: String
     let favorites: Bool
     let availableOnly: Bool
@@ -220,9 +223,10 @@ struct SongResults: View {
     @State private var saveError = false
     @State private var playlistSong: Song?
 
-    init(search: String, mode: String, favorites: Bool, availableOnly: Bool, sort: LibrarySort,
+    init(search: String, mode: Binding<String>, favorites: Bool, availableOnly: Bool, artworkGrid: Bool, sort: LibrarySort,
          select: @escaping (Song, [Song], Bool?) -> Void) {
-        self.mode = mode
+        self._mode = mode
+        self.artworkGrid = artworkGrid
         self.select = select
         self.search = search
         self.favorites = favorites
@@ -236,13 +240,24 @@ struct SongResults: View {
         _songs = Query(filter: predicate, sort: sort.descriptors)
     }
 
+    private var gridEligible: Bool {
+        artworkGrid && search.isEmpty && !songs.isEmpty && ["Albums", "Artists", "Album Artists"].contains(mode)
+    }
+
     var body: some View {
+        Group {
+            if gridEligible { grid }
+            else { songList }
+        }.soundlySurface()
+            .sheet(item: $playlistSong) { song in AddToPlaylistView(song: song) }
+            .alert("Could not save favorite", isPresented: $saveError) { Button("OK", role: .cancel) {} }
+    }
+
+    private var songList: some View {
         List {
             if search.isEmpty && !songs.isEmpty {
-                HStack(spacing: 12) {
-                    collection("Playlists", icon: "music.note.list", destination: PlaylistsView())
-                    collection("Smart Lists", icon: "sparkles", destination: SmartPlaylistsView())
-                }.padding(.vertical, 5).listRowBackground(Color.clear).listRowSeparator(.hidden)
+                categoryShortcuts.padding(.vertical, 5)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             if !songs.isEmpty {
                 Text("\(songs.count) songs").font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -262,40 +277,88 @@ struct SongResults: View {
                     row(song, number: index + 1, tracks: songs)
                 }
             } else {
-                let groups = Dictionary(grouping: songs, by: groupName)
-                let keys = groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-                ForEach(keys, id: \.self) { key in
-                    let tracks = orderedGroup(groups[key] ?? [])
+                ForEach(groups) { group in
                     NavigationLink {
-                        groupDetail(key, tracks: tracks)
+                        groupDetail(group)
                     } label: {
                         HStack(spacing: 12) {
-                            CoverView(artwork: tracks.compactMap(\.artwork).first, size: 56)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(key).font(.headline)
-                                Text("\(tracks.count) songs").font(.caption).foregroundStyle(.secondary)
-                            }
+                            CoverView(artwork: group.artwork, size: 56)
+                            groupText(group)
                         }.padding(.vertical, 4)
                     }.listRowBackground(Color.clear)
                 }
             }
-        }.listStyle(.plain).soundlySurface()
-            .sheet(item: $playlistSong) { song in AddToPlaylistView(song: song) }
-            .alert("Could not save favorite", isPresented: $saveError) { Button("OK", role: .cancel) {} }
+        }.listStyle(.plain)
+    }
+
+    private var categoryShortcuts: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                category("Songs", icon: "music.note")
+                category("Albums", icon: "square.stack")
+                category("Artists", icon: "person.2")
+                collection("Playlists", icon: "music.note.list", destination: PlaylistsView())
+                collection("Smart Lists", icon: "sparkles", destination: SmartPlaylistsView())
+            }.padding(.horizontal, 1)
+        }.scrollIndicators(.hidden)
+    }
+
+    private func category(_ title: String, icon: String) -> some View {
+        Button { mode = title } label: {
+            Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .foregroundStyle(mode == title ? Color.accentColor : Color.primary)
+                .background(.tint.opacity(mode == title ? 0.18 : 0.07), in: Capsule())
+        }.buttonStyle(.plain).accessibilityLabel("Browse " + title)
+            .accessibilityAddTraits(mode == title ? .isSelected : [])
+    }
+
+    private var grid: some View {
+        ScrollView {
+            categoryShortcuts.padding(.bottom, 10)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 16)], alignment: .leading, spacing: 20) {
+                ForEach(groups) { group in
+                    NavigationLink {
+                        groupDetail(group)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            GeometryReader { geometry in
+                                CoverView(artwork: group.artwork, size: geometry.size.width, cornerRadius: 14)
+                            }.aspectRatio(1, contentMode: .fit)
+                            groupText(group)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(.plain).accessibilityIdentifier("libraryArtworkTile")
+                }
+            }.accessibilityIdentifier("libraryArtworkGrid")
+        }.contentMargins(.horizontal, 18, for: .scrollContent)
+    }
+
+    private var groups: [LibraryCollection] {
+        if mode == "Albums" { return albumCollections(songs) }
+        let groupNames = Dictionary(grouping: songs, by: groupName)
+        return groupNames.keys.sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }.map { LibraryCollection(id: .category($0), title: $0, subtitle: nil, tracks: groupNames[$0] ?? []) }
+    }
+
+    private func groupText(_ group: LibraryCollection) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(group.title).font(.headline).lineLimit(1)
+            Text(group.subtitle ?? "\(group.tracks.count) songs").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
     }
 
     private func collection<Destination: View>(_ title: String, icon: String, destination: Destination) -> some View {
         NavigationLink(destination: destination) {
             Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.horizontal, 12).frame(minHeight: 44)
                 .foregroundStyle(.tint)
-                .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                .background(.tint.opacity(0.10), in: Capsule())
         }.buttonStyle(.plain).accessibilityLabel("Open " + title.lowercased())
     }
 
     private func groupName(_ song: Song) -> String {
         switch mode {
-        case "Albums": song.album + " — " + song.albumArtist
         case "Artists": song.artist
         case "Album Artists": song.albumArtist
         case "Genres": song.genre.isEmpty ? "Unknown Genre" : song.genre
@@ -304,9 +367,20 @@ struct SongResults: View {
         }
     }
 
-    private func orderedGroup(_ group: [Song]) -> [Song] {
-        guard mode == "Albums" else { return group }
-        return group.sorted {
+    private func albumCollections(_ tracks: [Song]) -> [LibraryCollection] {
+        let albums = Dictionary(grouping: tracks) { AlbumKey(title: $0.album, artist: $0.albumArtist) }
+        return albums.map { album, tracks in
+            LibraryCollection(id: .album(album), title: album.title.isEmpty ? "Unknown Album" : album.title,
+                              subtitle: album.artist.isEmpty ? nil : album.artist, tracks: albumOrder(tracks))
+        }.sorted {
+            let order = $0.title.localizedStandardCompare($1.title)
+            if order != .orderedSame { return order == .orderedAscending }
+            return ($0.subtitle ?? "").localizedStandardCompare($1.subtitle ?? "") == .orderedAscending
+        }
+    }
+
+    private func albumOrder(_ tracks: [Song]) -> [Song] {
+        tracks.sorted {
             let aDisc = max(1, $0.discNumber), bDisc = max(1, $1.discNumber)
             if aDisc != bDisc { return aDisc < bDisc }
             let aTrack = $0.trackNumber > 0 ? $0.trackNumber : Int.max
@@ -316,15 +390,17 @@ struct SongResults: View {
         }
     }
 
-    private func groupDetail(_ name: String, tracks: [Song]) -> some View {
+    private func groupDetail(_ group: LibraryCollection) -> some View {
+        let tracks = group.tracks
         let available = tracks.filter(\.available)
         return List {
             Section {
                 HStack(spacing: 16) {
-                    CoverView(artwork: tracks.compactMap(\.artwork).first, size: 96)
+                    CoverView(artwork: group.artwork, size: 96)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(name).font(.title3.weight(.semibold))
-                        Text("\(tracks.count) songs").foregroundStyle(.secondary)
+                        Text(group.title).font(.title3.weight(.semibold))
+                        if let subtitle = group.subtitle { Text(subtitle).foregroundStyle(.secondary) }
+                        Text("\(tracks.count) songs").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.vertical, 8)
                 HStack {
@@ -336,10 +412,26 @@ struct SongResults: View {
                     }
                 }.buttonStyle(.glass).disabled(available.isEmpty)
             }
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, song in
-                row(song, number: index + 1, tracks: tracks)
+            if case .category = group.id, mode == "Artists" || mode == "Album Artists" {
+                Section("Albums") {
+                    ForEach(albumCollections(tracks)) { album in
+                        NavigationLink {
+                            AnyView(groupDetail(album))
+                        } label: {
+                            HStack(spacing: 12) {
+                                CoverView(artwork: album.artwork, size: 48)
+                                groupText(album)
+                            }
+                        }
+                    }
+                }
             }
-        }.listStyle(.plain).soundlySurface().navigationTitle(mode)
+            Section("Songs") {
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, song in
+                    row(song, number: index + 1, tracks: tracks)
+                }
+            }
+        }.listStyle(.plain).soundlySurface().navigationTitle(group.title)
     }
 
     private func row(_ song: Song, number: Int, tracks: [Song]) -> some View {
@@ -370,6 +462,20 @@ struct SongResults: View {
             do { try context.save() } catch { context.rollback(); saveError = true }
         }.tint(.pink) }
     }
+}
+
+private struct AlbumKey: Hashable {
+    let title: String
+    let artist: String
+}
+
+private struct LibraryCollection: Identifiable {
+    enum ID: Hashable { case album(AlbumKey), category(String) }
+    let id: ID
+    let title: String
+    let subtitle: String?
+    let tracks: [Song]
+    var artwork: String? { tracks.lazy.compactMap(\.artwork).first }
 }
 
 struct AddMusicButton: View {
@@ -489,10 +595,10 @@ struct SettingsView: View {
             Section("Privacy") {
                 Toggle("Record listening history", isOn: $history)
                 Label("No accounts, analytics or trackers",systemImage:"lock.shield")
-                Text("Music stays on this device. No external artwork or metadata lookups. Imported music is excluded from device backups; keep your original files.").font(.footnote)
+                Text("Music stays on this device. Optional LRCLIB lookup runs only when requested. Imported music is excluded from device backups.").font(.footnote)
             }
             Section("About") {
-                LabeledContent("Version",value:"0.16.0 (16)")
+                LabeledContent("Version",value:"0.17.0 (17)")
                 Text("Built with Apple frameworks. No third-party runtime code.")
             }
         }.soundlySurface().navigationTitle("Settings")

@@ -28,15 +28,30 @@ struct NowPlayingView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            ScrollView {
-                VStack(spacing:0) {
-                    artworkPanel(in: geometry.size).padding(.bottom, layout == .compact ? 14 : 22)
-                    trackInformation
-                    playbackDeck
-                    if let error = playback.error { Text(error).font(.footnote).foregroundStyle(.red).padding(.top,12) }
-                }.frame(maxWidth:520).padding(.horizontal,24).padding(.top,18).padding(.bottom,16)
-                    .frame(maxWidth:.infinity,minHeight:geometry.size.height,alignment:.top)
-            }.scrollIndicators(.hidden).clipped()
+            ZStack {
+                if lyrics {
+                    VStack(spacing: 0) {
+                        LyricsView(showArtwork: { setLyrics(false) })
+                            .layoutPriority(1)
+                        playbackDeck.fixedSize(horizontal: false, vertical: true)
+                    }.padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 6)
+                        .frame(maxWidth: 590)
+                        .transition(.opacity)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            artworkPanel(in: geometry.size).padding(.bottom, layout == .compact ? 14 : 22)
+                            trackInformation
+                            playbackDeck
+                            if let error = playback.error {
+                                Text(error).font(.footnote).foregroundStyle(.red).padding(.top, 12)
+                            }
+                        }.frame(maxWidth: 520).padding(.horizontal, 24).padding(.top, 18).padding(.bottom, 16)
+                            .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
+                    }.scrollIndicators(.hidden).clipped()
+                        .transition(.opacity)
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background { ambient }
         .safeAreaInset(edge:.top,spacing:0) { header }
@@ -82,30 +97,18 @@ struct NowPlayingView: View {
         let side = coverSize(size)
         let availableWidth = max(1, min(460, size.width - 48))
         let gallery = layout == .gallery && !textSize.isAccessibilitySize
-        let panelWidth = (textSize.isAccessibilitySize && lyrics) || gallery ? availableWidth : side
-        let panelHeight = textSize.isAccessibilitySize && lyrics ? max(220, side) : side
-        func turn(from angle: Double) -> AnyTransition {
-            guard !reduceMotion else { return .identity }
-            return .opacity.combined(with:
-                .modifier(active: ArtworkTurn(angle: angle), identity: ArtworkTurn(angle: 0))
-            )
-        }
-        return ZStack {
-            if lyrics {
-                LyricsView(showArtwork: { setLyrics(false) }).transition(turn(from: -78))
-            } else {
-                Button { artwork = true } label: {
-                    CoverView(artwork: playback.current?.artwork, size: side, cornerRadius: 20,
-                              fitArtwork: true, width: panelWidth)
-                }.buttonStyle(.plain)
-                    .accessibilityLabel("View full-screen artwork")
-                    .accessibilityIdentifier("expandArtwork").disabled(playback.current == nil)
-                    .transition(turn(from: 78))
+        let panelWidth = gallery ? availableWidth : side
+        return Button { setLyrics(true) } label: {
+            CoverView(artwork: playback.current?.artwork, size: side, cornerRadius: 20,
+                      fitArtwork: true, width: panelWidth)
+        }.buttonStyle(.plain)
+            .accessibilityLabel("Show lyrics")
+            .accessibilityIdentifier("expandArtwork")
+            .disabled(playback.current == nil)
+            .contextMenu {
+                Button("View full-screen artwork", systemImage: "arrow.up.left.and.arrow.down.right") { artwork = true }
             }
-        }
-        .frame(width: panelWidth, height: panelHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .shadow(color: .black.opacity(0.16), radius: 22, y: 12)
+            .shadow(color: .black.opacity(0.16), radius: 22, y: 12)
     }
 
     private func setLyrics(_ visible: Bool) {
@@ -256,6 +259,8 @@ struct NowPlayingView: View {
             Spacer()
             Menu {
                 Button("Player appearance",systemImage:"paintpalette") { visualizerSettings = true }
+                Button("View full-screen artwork", systemImage: "arrow.up.left.and.arrow.down.right") { artwork = true }
+                    .disabled(playback.current == nil)
                 Button("Add to playlist", systemImage: "text.badge.plus") { playlistSong = songModel() }
                     .disabled(playback.current == nil)
                 Button("Audio quality",systemImage:"waveform") { quality = true }
@@ -296,18 +301,6 @@ struct NowPlayingView: View {
     static func time(_ value:Double)->String {
         guard value.isFinite, value >= 0 else { return "0:00" }
         let seconds = Int(value); return String(format:"%d:%02d",seconds/60,seconds%60)
-    }
-}
-
-private struct ArtworkTurn: ViewModifier, @MainActor Animatable {
-    var angle: Double
-    var animatableData: Double {
-        get { angle }
-        set { angle = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
     }
 }
 

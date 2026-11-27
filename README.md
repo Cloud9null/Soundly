@@ -38,7 +38,7 @@ Open `Soundly.xcodeproj`, select the shared Soundly scheme and an iOS 26+ destin
 
 `python3 Scripts/generate_project.py` regenerates the project deterministically after adding Swift source files. `swift test` runs the separate core package. The macOS iOS workflow builds unsigned arm64 Release and uploads a standalone unsigned IPA, then runs simulator app/integration/UI tests and uploads their evidence. Artifact availability alone does not establish passing tests.
 
-No accounts, application networking, analytics, advertising, external lookups or third-party runtime dependencies. A selected iCloud/File Provider source may need a download during import; completed private copies are offline. Imported copies/database are excluded from device backup: retain original music files.
+No accounts, analytics, advertising or third-party runtime dependencies. Lyrics lookup is optional and goes directly to LRCLIB when requested. Searching shares the current title and artist; opening a pasted LRCLIB link shares its public record ID. Lyrics pasted as text and lyrics files stay local. A selected iCloud/File Provider source may need a download during import; completed private copies are offline. Imported copies/database are excluded from device backup: retain original music files.
 
 No project license has been selected. No source or assets copied from referenced products.
 

@@ -78,6 +78,46 @@ final class ExpansionTests:XCTestCase {
         XCTAssertEqual(bypassed.signalPath.snapshot.processing,.bypassed)
         await audio.stop()
     }
+    func testPastedLyricsPreferTimecodesAndFailedEditsPreserveTheFile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LyricsStore(directory: directory)
+        let key = "test"
+        let lrc = "[00:03.25]Opening\n[00:07]Second"
+        let timed = try await store.writeText(key, timed: lrc, plain: lrc)
+        XCTAssertEqual(timed.cue(at: 4)?.text, "Opening")
+        do {
+            _ = try await store.writeText(key, timed: "   ", plain: nil)
+            XCTFail("An empty edit must not replace saved lyrics")
+        } catch {}
+        let persisted = try await store.read(key)
+        XCTAssertEqual(persisted, timed)
+        let plain = try await store.writeText(key, timed: nil, plain: "Plain lyrics")
+        XCTAssertEqual(plain.text, "Plain lyrics")
+        XCTAssertTrue(plain.cues.isEmpty)
+    }
+
+    func testPastedLRCLIBLinksAllowOnlyHTTPSRecordURLs() {
+        XCTAssertEqual(LyricsLookup.trackID(from: "https://lrclib.net/tracks/123"), 123)
+        XCTAssertNil(LyricsLookup.trackID(from: "https://lrclib.net.example.org/tracks/123"))
+        XCTAssertNil(LyricsLookup.trackID(from: "http://lrclib.net/tracks/123"))
+        XCTAssertNil(LyricsLookup.trackID(from: "https://lrclib.net/search"))
+    }
+
+    func testRhythmOnsetsStaySilentUnlessAudioChanges() {
+        var band = [Float](repeating: 0, count: 90)
+        for i in 10..<40 { band[i] = 0.9 }
+        for i in 60..<63 { band[i] = 0.7 }
+        let hits = SourceEnvelope.onsets(band, interval: 0.01, floor: 0.015)
+        XCTAssertEqual(hits[9], 0)
+        XCTAssertGreaterThan(hits[10], 0.95)
+        XCTAssertLessThan(hits[39], 0.04)
+        XCTAssertLessThan(hits[59], 0.01)
+        XCTAssertGreaterThan(hits[60], 0.9)
+        XCTAssertEqual(SourceEnvelope.onsets([0, 0, 0], interval: 0.01, floor: 0.015), [0, 0, 0])
+    }
+
     func testSourceEnvelopeUsesActualDecodedSamples() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".wav")
         defer { try? FileManager.default.removeItem(at:url) }
@@ -110,7 +150,8 @@ final class ExpansionTests:XCTestCase {
         XCTAssertLessThan(trail.first ?? 1, trail.max() ?? 0)
         XCTAssertEqual(waveform.pulse(at: 0.12, rhythm: .bass), 0)
         XCTAssertEqual(waveform.pulse(at: 0.12, rhythm: .dynamics), 0)
-        XCTAssertGreaterThan(waveform.pulse(at: 0.30, rhythm: .bass), 0.8)
+        XCTAssertGreaterThan(waveform.pulse(at: 0.26, rhythm: .bass), 0.65)
+        XCTAssertLessThan(waveform.pulse(at: 0.40, rhythm: .bass), 0.4)
         XCTAssertGreaterThan(waveform.pulse(at: 0.30, rhythm: .dynamics), 0.8)
     }
 }

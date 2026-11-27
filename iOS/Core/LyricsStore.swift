@@ -24,6 +24,20 @@ actor LyricsStore {
         try persist(data, to: key, synchronized: synchronized)
         return lyrics
     }
+    func writeText(_ key: String, timed: String?, plain: String?) throws -> LyricsDocument {
+        if let timed {
+            let parsed = try LyricsDocument.parse(timed, synchronized: true)
+            if !parsed.cues.isEmpty, !parsed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try persist(Data(timed.utf8), to: key, synchronized: true)
+                return parsed
+            }
+        }
+        guard let text = plain?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return try write(key, data: Data(text.utf8), synchronized: false)
+    }
+
     private func persist(_ data: Data, to key: String, synchronized: Bool) throws {
         var bytes = Data((synchronized ? "LRC\n" : "TXT\n").utf8)
         bytes.append(data)
