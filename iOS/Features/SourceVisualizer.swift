@@ -101,8 +101,11 @@ enum SourceEnvelope {
         let levelScale = max(0.0001, levels.max() ?? 0)
         let bassHits = onsets(bass, interval: interval, floor: max(0.012, levelScale * 0.12))
         let upperHits = onsets(upper, interval: interval, floor: max(0.012, levelScale * 0.16))
-        let pulses = zip(bassHits, upperHits).map { low, high in
-            min(1, max(low * 0.82, high * 0.86) + min(low, high) * 0.22)
+        let pulses: [Float] = zip(bassHits, upperHits).map { low, high in
+            let bass: Float = low * 0.82
+            let upper: Float = high * 0.86
+            let overlap: Float = min(low, high) * 0.22
+            return min(1, max(bass, upper) + overlap)
         }
         return Analysis(levels: levels, pulses: pulses, interval: interval, bass: bassHits, energyScale: levelScale)
     }
@@ -119,7 +122,9 @@ enum SourceEnvelope {
         return band.map { level in
             let normalized = max(0, level / scale)
             let rise = max(0, normalized - last)
-            let onset = rise > 0.025 ? min(1, 1.1 * rise + 1.35 * max(0, normalized - baseline)) : 0
+            let change: Float = max(0, normalized - baseline)
+            let emphasis: Float = 1.1 * rise + 1.35 * change
+            let onset: Float = rise > 0.025 ? min(1, emphasis) : 0
             baseline += follow * (normalized - baseline)
             last = normalized
             pulse = max(onset, pulse * release)
