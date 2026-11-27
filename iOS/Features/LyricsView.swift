@@ -68,7 +68,7 @@ struct LyricsView: View {
                     lyrics = result
                 }
             } catch {
-                if !Task.isCancelled { error = "Could not read the saved lyrics." }
+                if !Task.isCancelled { self.error = "Could not read the saved lyrics." }
             }
         }
         .onDisappear { lookup?.cancel() }

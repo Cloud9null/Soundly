@@ -76,6 +76,10 @@ enum LyricsLookup {
         target.host = "lrclib.net"
         target.path = path
         target.queryItems = query.isEmpty ? nil : query
+        // LRCLIB decodes form-style query values, where a literal plus sign must be escaped.
+        if let encodedQuery = target.percentEncodedQuery {
+            target.percentEncodedQuery = encodedQuery.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let url = target.url else { throw LookupError.unavailable }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
