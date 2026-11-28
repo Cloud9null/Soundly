@@ -83,6 +83,7 @@ final class ExpansionTests:XCTestCase {
         let data = try JSONEncoder().encode([ids[0], ids[0]] + Array(ids.dropFirst()))
         XCTAssertEqual(PlaylistPins.saved(data), Array(ids.prefix(PlaylistPins.limit)))
         XCTAssertEqual(PlaylistPins.saved(PlaylistPins.encoded(ids)), Array(ids.prefix(PlaylistPins.limit)))
+        XCTAssertEqual(PlaylistPins.saved(PlaylistPins.encoded([ids[0]])), [ids[0]])
         XCTAssertTrue(PlaylistPins.saved(Data("invalid".utf8)).isEmpty)
     }
 

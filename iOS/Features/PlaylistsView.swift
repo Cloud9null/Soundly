@@ -57,7 +57,12 @@ enum PlaylistPins {
     static func saved(_ data: Data) -> [UUID] {
         guard data.count <= 1024, let ids = try? JSONDecoder().decode([UUID].self, from: data) else { return [] }
         var seen = Set<UUID>()
-        return Array(ids.lazy.filter { seen.insert($0).inserted }.prefix(limit))
+        var unique: [UUID] = []
+        for id in ids where seen.insert(id).inserted {
+            unique.append(id)
+            if unique.count == limit { break }
+        }
+        return unique
     }
 
     static func encoded(_ ids: [UUID]) -> Data {
@@ -338,7 +343,8 @@ struct PlaylistsView:View {
                     }
                     Spacer()
                     pinAction(list, pinned: pinned).labelStyle(.iconOnly)
-                        .buttonStyle(.glass).frame(minWidth: 44, minHeight: 44)
+                        .buttonStyle(.borderless).controlSize(.large)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 HStack(spacing: 12) {
                     Button("Play", systemImage: "play.fill") { play(list, shuffled: false) }

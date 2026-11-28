@@ -55,7 +55,7 @@ import XCTest
         attachment.lifetime = .keepAlways
         add(attachment)
         app.buttons["playlistPinToggle"].tap()
-        XCTAssertTrue(app.staticTexts["Pinned to Library"].exists)
+        XCTAssertTrue(app.staticTexts["Pinned to Library"].waitForExistence(timeout: 8))
         app.terminate(); app.launch(); XCTAssertTrue(app.navigationBars["Listen"].waitForExistence(timeout:30))
         app.tabBars.buttons["Library"].tap()
         let shortcut = app.buttons.matching(identifier: "libraryPinnedPlaylist")

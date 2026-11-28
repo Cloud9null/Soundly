@@ -241,6 +241,7 @@ struct LibraryView: View {
                     } label: {
                         PlaylistBookmark(playlist: playlist, artwork: playlist.firstArtwork(in: catalog))
                     }.buttonStyle(.plain)
+                        .accessibilityLabel(playlist.name)
                         .accessibilityIdentifier("libraryPinnedPlaylist")
                 }
             }
@@ -249,9 +250,14 @@ struct LibraryView: View {
 
     private var recentAlbums: [Song] {
         var seen = Set<AlbumKey>()
-        return Array(songs.lazy.filter { song in
-            song.available && seen.insert(AlbumKey(title: song.album, artist: song.albumArtist)).inserted
-        }.prefix(10))
+        var albums: [Song] = []
+        for song in songs where song.available {
+            let key = AlbumKey(title: song.album, artist: song.albumArtist)
+            guard seen.insert(key).inserted else { continue }
+            albums.append(song)
+            if albums.count == 10 { break }
+        }
+        return albums
     }
 
     private var recentShelf: some View {
