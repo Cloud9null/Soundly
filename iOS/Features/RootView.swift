@@ -144,50 +144,193 @@ struct HomeView: View {
 
 struct LibraryView: View {
     let select: (Song, [Song], Bool?) -> Void
-    @State private var search = ""
-    @State private var mode = "Songs"
-    @State private var favorites = false
-    @State private var availableOnly = false
-    @AppStorage("libraryArtworkGrid") private var artworkGrid = true
+    @Query(sort: \Song.dateAdded, order: .reverse) private var songs: [Song]
+    @AppStorage("localPlaylists") private var savedPlaylists = Data()
+    @AppStorage("pinnedPlaylists") private var savedPins = Data()
     @AppStorage("librarySortOrder") private var sort: LibrarySort = .title
+    @State private var search = ""
     @State private var playlistAction: PlaylistEntryPoint?
+
     var body: some View {
-        VStack(spacing:0) {
-            SongResults(search: search, mode: $mode, favorites: favorites, availableOnly: availableOnly,
-                        artworkGrid: artworkGrid, sort: sort, select: select)
-            ImportStatusView().padding(.horizontal)
-        }.soundlySurface().navigationTitle("Library").searchable(text:$search,prompt:"Songs, artists or albums")
-        .toolbar {
-            ToolbarItem(placement:.topBarLeading) {
-                Menu("Browse library",systemImage:"square.grid.2x2") {
-                    Section("Browse") {
-                        Picker("Category",selection:$mode) {
-                            ForEach(["Songs","Albums","Artists","Album Artists","Genres","Composers","Folders"],id:\.self) { Text($0) }
-                        }
-                    }
-                    Section("Collections") {
-                        NavigationLink("Playlists",destination:PlaylistsView())
-                        NavigationLink("Smart Playlists",destination:SmartPlaylistsView())
-                    }
-                }.accessibilityIdentifier("libraryBrowse")
+        VStack(spacing: 0) {
+            if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { dashboard }
+            else {
+                SongResults(search: search.trimmingCharacters(in: .whitespacesAndNewlines), mode: "Songs",
+                            favorites: false, availableOnly: false, artworkGrid: false, sort: sort, select: select)
             }
-            ToolbarItem(placement:.topBarTrailing) {
-                Menu("Filter",systemImage:"line.3.horizontal.decrease") {
-                    Toggle("Favorites only",isOn:$favorites)
-                    Toggle("Available files only", isOn: $availableOnly)
-                    Toggle("Artwork grid for albums and artists", isOn: $artworkGrid)
-                    Picker("Sort", selection: $sort) {
-                        ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
+            ImportStatusView().padding(.horizontal)
+        }.soundlySurface().navigationTitle("Library")
+            .searchable(text: $search, prompt: "Search your library")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    AddMusicButton(playlistAction: { playlistAction = $0 })
+                }
+            }
+            .navigationDestination(item: $playlistAction) { action in
+                PlaylistsView(entryPoint: action)
+            }
+    }
+
+    private var dashboard: some View {
+        List {
+            let pinned = PlaylistPins.saved(savedPins)
+            let playlists = (try? PlaylistExchange.saved(savedPlaylists)) ?? []
+            if !pinned.isEmpty {
+                let byID = Dictionary(uniqueKeysWithValues: playlists.map { ($0.id, $0) })
+                let bookmarks = pinned.compactMap { byID[$0] }
+                if !bookmarks.isEmpty {
+                    Section("Pinned playlists") {
+                        pinShelf(bookmarks)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 10, trailing: 16))
+                            .listRowBackground(Color.clear)
                     }
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                AddMusicButton(playlistAction: { playlistAction = $0 })
+
+            Section {
+                NavigationLink {
+                    PlaylistsView()
+                } label: {
+                    Label("Playlists", systemImage: "music.note.list")
+                }.accessibilityIdentifier("libraryPlaylists")
+                ForEach(LibraryCategory.primary) { category in
+                    categoryLink(category)
+                }
             }
+
+            if songs.isEmpty {
+                ContentUnavailableView("Your library is empty", systemImage: "music.note.list",
+                                       description: Text("Add music files or a folder to start your offline collection."))
+                    .listRowBackground(Color.clear)
+            } else {
+                Section("Recently added") {
+                    recentShelf
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
+                        .listRowBackground(Color.clear)
+                }
+            }
+
+            Section("More ways to browse") {
+                NavigationLink {
+                    SmartPlaylistsView()
+                } label: {
+                    Label("Smart Playlists", systemImage: "sparkles")
+                }
+                ForEach(LibraryCategory.secondary) { category in
+                    categoryLink(category)
+                }
+            }
+        }.listStyle(.insetGrouped).accessibilityIdentifier("libraryDashboard")
+    }
+
+    private func categoryLink(_ category: LibraryCategory) -> some View {
+        NavigationLink {
+            LibraryCategoryPage(category: category, select: select)
+        } label: {
+            Label(category.rawValue, systemImage: category.symbol)
+        }.accessibilityIdentifier("libraryCategory-" + category.rawValue)
+    }
+
+    private func pinShelf(_ playlists: [LocalPlaylist]) -> some View {
+        let catalog = Dictionary(uniqueKeysWithValues: songs.map { ($0.fileHash, $0) })
+        return ScrollView(.horizontal) {
+            HStack(spacing: 12) {
+                ForEach(playlists) { playlist in
+                    Button {
+                        playlistAction = .open(playlist.id)
+                    } label: {
+                        PlaylistBookmark(playlist: playlist, artwork: playlist.firstArtwork(in: catalog))
+                    }.buttonStyle(.plain)
+                        .accessibilityIdentifier("libraryPinnedPlaylist")
+                }
+            }
+        }.scrollIndicators(.hidden)
+    }
+
+    private var recentAlbums: [Song] {
+        var seen = Set<AlbumKey>()
+        return Array(songs.lazy.filter { song in
+            song.available && seen.insert(AlbumKey(title: song.album, artist: song.albumArtist)).inserted
+        }.prefix(10))
+    }
+
+    private var recentShelf: some View {
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(recentAlbums) { song in
+                    NavigationLink {
+                        SongResults(search: "", mode: "Albums", favorites: false, availableOnly: false,
+                                    artworkGrid: false, sort: .album, album: AlbumKey(title: song.album, artist: song.albumArtist),
+                                    select: select)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            CoverView(artwork: song.artwork, size: 128)
+                            Text(song.album.isEmpty ? "Unknown Album" : song.album)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                            Text(song.albumArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }.frame(width: 128, alignment: .leading)
+                    }.buttonStyle(.plain)
+                }
+            }
+        }.scrollIndicators(.hidden)
+    }
+}
+
+private enum LibraryCategory: String, Identifiable {
+    case songs = "Songs", albums = "Albums", artists = "Artists", favorites = "Favorites"
+    case local = "On this iPhone", albumArtists = "Album Artists", genres = "Genres"
+    case composers = "Composers", folders = "Folders"
+
+    static let primary: [Self] = [.artists, .albums, .songs, .favorites, .local]
+    static let secondary: [Self] = [.albumArtists, .genres, .composers, .folders]
+
+    var id: String { rawValue }
+    var mode: String { [.favorites, .local].contains(self) ? "Songs" : rawValue }
+    var symbol: String {
+        switch self {
+        case .songs: "music.note"
+        case .albums: "square.stack"
+        case .artists: "person.2.wave.2"
+        case .favorites: "heart"
+        case .local: "iphone"
+        case .albumArtists: "person.crop.rectangle"
+        case .genres: "guitars"
+        case .composers: "pencil.line"
+        case .folders: "folder"
         }
-        .navigationDestination(item: $playlistAction) { action in
-            PlaylistsView(entryPoint: action)
-        }
+    }
+}
+
+private struct LibraryCategoryPage: View {
+    let category: LibraryCategory
+    let select: (Song, [Song], Bool?) -> Void
+    @State private var search = ""
+    @AppStorage("libraryArtworkGrid") private var artworkGrid = true
+    @AppStorage("librarySortOrder") private var sort: LibrarySort = .title
+
+    var body: some View {
+        SongResults(search: search.trimmingCharacters(in: .whitespacesAndNewlines), mode: category.mode,
+                    favorites: category == .favorites, availableOnly: category == .local,
+                    artworkGrid: artworkGrid, sort: sort, select: select)
+            .navigationTitle(category.rawValue)
+            .searchable(text: $search, prompt: "Filter " + category.rawValue.lowercased())
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("View options", systemImage: "line.3.horizontal.decrease") {
+                        if category.mode == "Songs" {
+                            Picker("Sort by", selection: $sort) {
+                                ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                        } else if [LibraryCategory.albums, .artists, .albumArtists].contains(category) {
+                            Toggle("Artwork grid", isOn: $artworkGrid)
+                        } else {
+                            Picker("Track order", selection: $sort) {
+                                ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -196,6 +339,16 @@ enum LibrarySort: String, CaseIterable, Identifiable {
     case newest = "Recently added", played = "Recently played", popular = "Most played"
 
     var id: String { rawValue }
+    var isAlphabetical: Bool { self == .title || self == .artist || self == .album }
+
+    func indexName(for song: Song) -> String {
+        switch self {
+        case .artist: song.artist
+        case .album: song.album
+        default: song.title
+        }
+    }
+
     var descriptors: [SortDescriptor<Song>] {
         let byTitle = SortDescriptor(\Song.title)
         switch self {
@@ -210,11 +363,25 @@ enum LibrarySort: String, CaseIterable, Identifiable {
     }
 }
 
+struct SongBucket: Identifiable {
+    let id: String
+    let tracks: [Song]
+
+    static func letter(for name: String) -> String {
+        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: .current)
+        guard let first = normalized.uppercased().unicodeScalars.first, (65...90).contains(first.value) else { return "#" }
+        return String(first)
+    }
+}
+
 struct SongResults: View {
     @Environment(\.modelContext) private var context
     @Environment(PlaybackController.self) private var playback
     @Query private var songs: [Song]
-    @Binding var mode: String
+    let mode: String
+    let album: AlbumKey?
+    let sort: LibrarySort
     let artworkGrid: Bool
     let search: String
     let favorites: Bool
@@ -223,14 +390,23 @@ struct SongResults: View {
     @State private var saveError = false
     @State private var playlistSong: Song?
 
-    init(search: String, mode: Binding<String>, favorites: Bool, availableOnly: Bool, artworkGrid: Bool, sort: LibrarySort,
-         select: @escaping (Song, [Song], Bool?) -> Void) {
-        self._mode = mode
+    init(search: String, mode: String, favorites: Bool, availableOnly: Bool, artworkGrid: Bool, sort: LibrarySort,
+         album: AlbumKey? = nil, select: @escaping (Song, [Song], Bool?) -> Void) {
+        self.mode = mode
+        self.album = album
+        self.sort = sort
         self.artworkGrid = artworkGrid
         self.select = select
         self.search = search
         self.favorites = favorites
         self.availableOnly = availableOnly
+        if let album {
+            let title = album.title
+            let artist = album.artist
+            _songs = Query(filter: #Predicate<Song> { $0.album == title && $0.albumArtist == artist },
+                           sort: sort.descriptors)
+            return
+        }
         let predicate = #Predicate<Song> { song in
             (!favorites || song.favorite) && (!availableOnly || song.available)
             && (search.isEmpty || song.title.localizedStandardContains(search) || song.artist.localizedStandardContains(search)
@@ -246,7 +422,10 @@ struct SongResults: View {
 
     var body: some View {
         Group {
-            if gridEligible { grid }
+            if let album {
+                groupDetail(LibraryCollection(id: .album(album), title: album.title.isEmpty ? "Unknown Album" : album.title,
+                                              subtitle: album.artist, tracks: albumOrder(songs)))
+            } else if gridEligible { grid }
             else { songList }
         }.soundlySurface()
             .sheet(item: $playlistSong) { song in AddToPlaylistView(song: song) }
@@ -254,9 +433,12 @@ struct SongResults: View {
     }
 
     private var songList: some View {
-        List {
-            if search.isEmpty && !songs.isEmpty {
-                categoryShortcuts.padding(.vertical, 5)
+        let buckets = songBuckets
+        let queue = buckets.isEmpty ? songs : buckets.flatMap(\.tracks)
+        let hasIndex = buckets.count > 1
+        return List {
+            if !songs.isEmpty, mode == "Songs" {
+                playbackActions(queue)
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             if !songs.isEmpty {
@@ -273,8 +455,14 @@ struct SongResults: View {
                 }
             }
             if mode == "Songs" || !search.isEmpty {
-                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
-                    row(song, number: index + 1, tracks: songs)
+                if buckets.isEmpty {
+                    ForEach(songs) { song in row(song, tracks: queue) }
+                } else {
+                    ForEach(buckets) { bucket in
+                        Section(bucket.id) {
+                            ForEach(bucket.tracks) { song in row(song, tracks: queue) }
+                        }.sectionIndexLabel(hasIndex ? Text(bucket.id) : nil)
+                    }
                 }
             } else {
                 ForEach(groups) { group in
@@ -291,31 +479,40 @@ struct SongResults: View {
         }.listStyle(.plain)
     }
 
-    private var categoryShortcuts: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                category("Songs", icon: "music.note")
-                category("Albums", icon: "square.stack")
-                category("Artists", icon: "person.2")
-                collection("Playlists", icon: "music.note.list", destination: PlaylistsView())
-                collection("Smart Lists", icon: "sparkles", destination: SmartPlaylistsView())
-            }.padding(.horizontal, 1)
-        }.scrollIndicators(.hidden)
+    private var songBuckets: [SongBucket] {
+        guard mode == "Songs", search.isEmpty, sort.isAlphabetical else { return [] }
+        let groups = Dictionary(grouping: songs) { SongBucket.letter(for: sort.indexName(for: $0)) }
+        return groups.keys.sorted {
+            if $0 == "#" { return false }
+            if $1 == "#" { return true }
+            return $0 < $1
+        }.map { SongBucket(id: $0, tracks: groups[$0] ?? []) }
     }
 
-    private func category(_ title: String, icon: String) -> some View {
-        Button { mode = title } label: {
+    private func playbackActions(_ tracks: [Song]) -> some View {
+        let available = tracks.filter(\.available)
+        return HStack(spacing: 12) {
+            shelfButton("Play", icon: "play.fill") {
+                if let first = available.first { select(first, available, false) }
+            }.accessibilityIdentifier("libraryPlayAll")
+            shelfButton("Shuffle", icon: "shuffle") {
+                let ordered = available.shuffled()
+                if let first = ordered.first { select(first, ordered, false) }
+            }.accessibilityIdentifier("libraryShuffleAll")
+        }.disabled(available.isEmpty).padding(.vertical, 4)
+    }
+
+    private func shelfButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12).frame(minHeight: 44)
-                .foregroundStyle(mode == title ? Color.accentColor : Color.primary)
-                .background(.tint.opacity(mode == title ? 0.18 : 0.07), in: Capsule())
-        }.buttonStyle(.plain).accessibilityLabel("Browse " + title)
-            .accessibilityAddTraits(mode == title ? .isSelected : [])
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .foregroundStyle(.tint)
+                .background(.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+        }.buttonStyle(.plain)
     }
 
     private var grid: some View {
         ScrollView {
-            categoryShortcuts.padding(.bottom, 10)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 16)], alignment: .leading, spacing: 20) {
                 ForEach(groups) { group in
                     NavigationLink {
@@ -346,15 +543,6 @@ struct SongResults: View {
             Text(group.title).font(.headline).lineLimit(1)
             Text(group.subtitle ?? "\(group.tracks.count) songs").font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
-    }
-
-    private func collection<Destination: View>(_ title: String, icon: String, destination: Destination) -> some View {
-        NavigationLink(destination: destination) {
-            Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12).frame(minHeight: 44)
-                .foregroundStyle(.tint)
-                .background(.tint.opacity(0.10), in: Capsule())
-        }.buttonStyle(.plain).accessibilityLabel("Open " + title.lowercased())
     }
 
     private func groupName(_ song: Song) -> String {
@@ -427,44 +615,51 @@ struct SongResults: View {
                 }
             }
             Section("Songs") {
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, song in
-                    row(song, number: index + 1, tracks: tracks)
-                }
+                ForEach(tracks) { song in row(song, tracks: tracks) }
             }
         }.listStyle(.plain).soundlySurface().navigationTitle(group.title)
     }
 
-    private func row(_ song: Song, number: Int, tracks: [Song]) -> some View {
+    private func row(_ song: Song, tracks: [Song]) -> some View {
         HStack(spacing: 8) {
             Button { select(song, tracks, nil) } label: {
                 HStack(spacing: 10) {
-                    Text("\(number)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(minWidth: 20)
-                    PlaylistSongLabel(song: song, artworkSize: 52)
+                    PlaylistSongLabel(song: song, artworkSize: 46)
                     Spacer(minLength: 0)
                     if song.favorite { Image(systemName: "heart.fill").foregroundStyle(.tint) }
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
-                .contextMenu {
-                    Button("Add to playlist", systemImage: "text.badge.plus") { playlistSong = song }
-                    Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { playback.playNext(song) }
-                        .disabled(!song.available || playback.current == nil || playback.current?.id == song.id)
-                }
-            Button { playlistSong = song } label: {
-                Image(systemName: "text.badge.plus")
-                    .font(.body.weight(.medium)).foregroundStyle(.tint)
+                .contextMenu { trackActions(song) }
+            Menu {
+                trackActions(song)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold)).foregroundStyle(.secondary)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)
-                .accessibilityLabel("Add \(song.title) to playlist")
-                .accessibilityIdentifier("libraryAddToPlaylist")
-        }.padding(.vertical, 4).listRowBackground(Color.clear)
-        .swipeActions { Button(song.favorite ? "Unfavorite" : "Favorite",systemImage:"heart") {
+                .accessibilityLabel("Options for " + song.title)
+                .accessibilityIdentifier("librarySongOptions")
+        }.padding(.vertical, 2).listRowBackground(Color.clear)
+            .swipeActions { favoriteAction(song).tint(.pink) }
+    }
+
+    @ViewBuilder private func trackActions(_ song: Song) -> some View {
+        Button("Add to playlist", systemImage: "text.badge.plus") { playlistSong = song }
+            .accessibilityIdentifier("libraryAddToPlaylist")
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { playback.playNext(song) }
+            .disabled(!song.available || playback.current == nil || playback.current?.id == song.id)
+        favoriteAction(song)
+    }
+
+    private func favoriteAction(_ song: Song) -> some View {
+        Button(song.favorite ? "Unfavorite" : "Favorite", systemImage: song.favorite ? "heart.slash" : "heart") {
             song.favorite.toggle()
             do { try context.save() } catch { context.rollback(); saveError = true }
-        }.tint(.pink) }
+        }
     }
 }
 
-private struct AlbumKey: Hashable {
+struct AlbumKey: Hashable {
     let title: String
     let artist: String
 }
@@ -598,7 +793,7 @@ struct SettingsView: View {
                 Text("Music stays on this device. Optional LRCLIB lookup runs only when requested. Imported music is excluded from device backups.").font(.footnote)
             }
             Section("About") {
-                LabeledContent("Version",value:"0.17.0 (17)")
+                LabeledContent("Version",value:"0.18.0 (18)")
                 Text("Built with Apple frameworks. No third-party runtime code.")
             }
         }.soundlySurface().navigationTitle("Settings")

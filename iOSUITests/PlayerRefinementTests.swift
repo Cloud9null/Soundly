@@ -8,6 +8,9 @@ import XCTest
         XCTAssertTrue(app.navigationBars["Listen"].waitForExistence(timeout:30))
         capture(app,large ? "Home — enlarged text" : "Home — native bottom accessory")
         app.tabBars.buttons["Library"].tap()
+        openSongs(app)
+        XCTAssertTrue(app.buttons["libraryPlayAll"].exists)
+        XCTAssertTrue(app.buttons["libraryShuffleAll"].exists)
         XCTAssertTrue(app.staticTexts["libraryTrackCount"].waitForExistence(timeout:10))
         XCTAssertEqual(app.staticTexts["libraryTrackCount"].label,"3 songs")
         capture(app,large ? "Songs — enlarged text" : "Songs — numbered library")
@@ -51,7 +54,7 @@ import XCTest
     func testSquareArtworkAndEnabledVisualizerStayBelowHeader() {
         let app = XCUIApplication();app.launchArguments = ["--soundly-fixtures","--soundly-visualizer"];app.launch()
         XCTAssertTrue(app.navigationBars["Listen"].waitForExistence(timeout:30))
-        app.tabBars.buttons["Library"].tap();app.staticTexts.containing(NSPredicate(format:"label BEGINSWITH %@","Reference 1")).firstMatch.tap()
+        app.tabBars.buttons["Library"].tap(); openSongs(app); app.staticTexts.containing(NSPredicate(format:"label BEGINSWITH %@","Reference 1")).firstMatch.tap()
         let cover = app.buttons["expandArtwork"]
         XCTAssertTrue(cover.waitForExistence(timeout:10))
         XCTAssertEqual(cover.frame.width,cover.frame.height,accuracy:1)
@@ -92,9 +95,17 @@ import XCTest
         let result = app.staticTexts["duplicateResult"]
         XCTAssertTrue(result.waitForExistence(timeout:30)); XCTAssertTrue(result.label.contains("Removed 1"))
         app.tabBars.buttons["Library"].tap()
+        openSongs(app)
         XCTAssertTrue(app.staticTexts["libraryTrackCount"].waitForExistence(timeout:5))
         XCTAssertEqual(app.staticTexts["libraryTrackCount"].label,"2 songs")
     }
+    private func openSongs(_ app: XCUIApplication) {
+        let songs = app.buttons["libraryCategory-Songs"]
+        XCTAssertTrue(songs.waitForExistence(timeout: 10))
+        songs.tap()
+        XCTAssertTrue(app.navigationBars["Songs"].waitForExistence(timeout: 10))
+    }
+
     private func assertFooter(_ app:XCUIApplication) {
         let frame = app.frame
         for id in ["shuffleButton","repeatButton","openQueue","playbackMenu","nowPlayingDone","favoriteToggle","transportToggle"] {

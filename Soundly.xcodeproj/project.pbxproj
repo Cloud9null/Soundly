@@ -389,8 +389,8 @@
 "ENABLE_USER_SCRIPT_SANDBOXING" = "NO";
 "ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES" = ("AppIcon-Aurora","AppIcon-Pulse","AppIcon-Orbit","AppIcon-Signature","AppIcon-Glacier","AppIcon-NeonS","AppIcon-Circuit","AppIcon-Hologram","AppIcon-Midnight");
-"MARKETING_VERSION" = "0.17.0";
-"CURRENT_PROJECT_VERSION" = "17";
+"MARKETING_VERSION" = "0.18.0";
+"CURRENT_PROJECT_VERSION" = "18";
 };
 };
 "62BC06C1F823C5910A16E306" = {
@@ -412,8 +412,8 @@
 "ENABLE_USER_SCRIPT_SANDBOXING" = "NO";
 "ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES" = ("AppIcon-Aurora","AppIcon-Pulse","AppIcon-Orbit","AppIcon-Signature","AppIcon-Glacier","AppIcon-NeonS","AppIcon-Circuit","AppIcon-Hologram","AppIcon-Midnight");
-"MARKETING_VERSION" = "0.17.0";
-"CURRENT_PROJECT_VERSION" = "17";
+"MARKETING_VERSION" = "0.18.0";
+"CURRENT_PROJECT_VERSION" = "18";
 };
 };
 "88B650FBEC2E7831CB0D3BDC" = {

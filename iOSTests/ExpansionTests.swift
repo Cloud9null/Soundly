@@ -78,6 +78,21 @@ final class ExpansionTests:XCTestCase {
         XCTAssertEqual(bypassed.signalPath.snapshot.processing,.bypassed)
         await audio.stop()
     }
+    func testPinnedPlaylistsRetainOrderAndIgnoreInvalidStorage() throws {
+        let ids = (0..<8).map { _ in UUID() }
+        let data = try JSONEncoder().encode([ids[0], ids[0]] + Array(ids.dropFirst()))
+        XCTAssertEqual(PlaylistPins.saved(data), Array(ids.prefix(PlaylistPins.limit)))
+        XCTAssertEqual(PlaylistPins.saved(PlaylistPins.encoded(ids)), Array(ids.prefix(PlaylistPins.limit)))
+        XCTAssertTrue(PlaylistPins.saved(Data("invalid".utf8)).isEmpty)
+    }
+
+    func testLibraryAlphabeticalIndexHandlesAccentsAndNumbers() {
+        XCTAssertEqual(SongBucket.letter(for: " Élan"), "E")
+        XCTAssertEqual(SongBucket.letter(for: "Ａlbum"), "A")
+        XCTAssertEqual(SongBucket.letter(for: "1999"), "#")
+        XCTAssertEqual(SongBucket.letter(for: ""), "#")
+    }
+
     func testPastedLyricsPreferTimecodesAndFailedEditsPreserveTheFile() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

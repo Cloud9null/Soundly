@@ -7,6 +7,10 @@ struct LocalPlaylist:Identifiable,Codable,Equatable,Sendable {
     var name:String
     var hashes:[String] = []
     var unresolved:[M3UEntry]? = nil
+
+    func firstArtwork(in tracks: [String: Song]) -> String? {
+        hashes.lazy.compactMap { tracks[$0]?.artwork }.first
+    }
 }
 struct PlaylistDocument:FileDocument {
     static var readableContentTypes:[UTType] { [.json,.m3uPlaylist] }
@@ -44,7 +48,43 @@ struct PendingM3U:Identifiable {
     let invalid:Int
 }
 enum PlaylistEntryPoint: Hashable {
-    case create, importFile
+    case create, importFile, open(UUID)
+}
+
+enum PlaylistPins {
+    static let limit = 6
+
+    static func saved(_ data: Data) -> [UUID] {
+        guard data.count <= 1024, let ids = try? JSONDecoder().decode([UUID].self, from: data) else { return [] }
+        var seen = Set<UUID>()
+        return Array(ids.lazy.filter { seen.insert($0).inserted }.prefix(limit))
+    }
+
+    static func encoded(_ ids: [UUID]) -> Data {
+        (try? JSONEncoder().encode(Array(ids.prefix(limit)))) ?? Data()
+    }
+}
+
+struct PlaylistBookmark: View {
+    let playlist: LocalPlaylist
+    let artwork: String?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            CoverView(artwork: artwork, size: 56, cornerRadius: 10)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(playlist.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                Text("\(playlist.hashes.count) tracks").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "pin.fill").font(.caption).foregroundStyle(.tint).accessibilityHidden(true)
+        }.padding(10).frame(width: 209, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(.tint.opacity(0.10))
+            }
+            .accessibilityElement(children: .combine).accessibilityLabel(playlist.name)
+    }
 }
 
 struct PlaylistsView:View {
@@ -53,6 +93,12 @@ struct PlaylistsView:View {
     @Query(sort:\Song.title) private var songs:[Song]
     @Environment(PlaybackController.self) private var playback
     @AppStorage("localPlaylists") private var stored = Data()
+    @AppStorage("pinnedPlaylists") private var savedPins = Data()
+    @State private var pinLimit = false
+    @State private var pendingDeletion: LocalPlaylist?
+    @State private var selectedID: UUID?
+    @State private var showCreator = false
+    @State private var search = ""
     @State private var lists:[LocalPlaylist] = []
     @State private var name = ""
     @FocusState private var naming:Bool
@@ -71,52 +117,30 @@ struct PlaylistsView:View {
     @State private var incomingName = ""
     @State private var exportType:UTType = .json
     @State private var exportName = "Soundly-playlists"
-    var body:some View {
-        let catalogTracks = tracksByHash
-        List {
-            Section("New playlist") {
-                TextField("Playlist name",text:$name).focused($naming).accessibilityIdentifier("playlistName")
-                Button("Create playlist") {
-                    let title = name.trimmingCharacters(in:.whitespacesAndNewlines)
-                    guard !title.isEmpty,title.count <= 200 else { return }
-                    if save(candidate: lists + [LocalPlaylist(name: title)]) {
-                        name = ""
-                        naming = false
-                    }
-                }.accessibilityIdentifier("createPlaylist")
+    var body: some View {
+        Group {
+            if case .open(let id) = entryPoint {
+                if let list = lists.first(where: { $0.id == id }) { playlistDetail(binding(for: list)) }
+                else { ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list").navigationTitle("Playlist") }
+            } else {
+                playlistList
             }
-            Section {
-                ForEach($lists) { $list in
-                    NavigationLink {
-                        playlistDetail($list)
-                    } label: {
-                        HStack(spacing: 12) {
-                            CoverView(artwork: artwork(for: list, in: catalogTracks), size: 58)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(list.name).font(.headline).foregroundStyle(.primary)
-                                Text("\(list.hashes.count) tracks").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }.padding(.vertical, 3).accessibilityElement(children: .combine).accessibilityLabel(list.name)
-                    }.contextMenu {
-                        Button("Duplicate playlist", systemImage: "plus.square.on.square") {
-                            var copy = list
-                            copy.id = UUID()
-                            copy.name = String(list.name.prefix(193)) + " (Copy)"
-                            _ = save(candidate: lists + [copy])
-                        }
-                    }
-                }.onDelete { lists.remove(atOffsets:$0); save() }
+        }.soundlySurface().disabled(busy)
+            .alert("Pinned playlists are full", isPresented: $pinLimit) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Unpin a playlist to make room for another. You can pin up to \(PlaylistPins.limit).")
             }
-            Section("Portable playlists") {
-                Button("Export playlists", systemImage: "square.and.arrow.up") {
-                    exportJSON(lists, named: "Soundly-playlists")
-                }.disabled(lists.isEmpty)
-                Button("Import playlists") { importing = true }.disabled(busy)
-                if busy { ProgressView("Reading playlist…") }
-                Text("Import a Soundly JSON backup or an M3U/M3U8 playlist. Export all playlists here or export a single playlist from its detail.").font(.footnote)
-                if let message { Text(message).font(.footnote) }
+            .confirmationDialog("Delete this playlist?", isPresented: Binding(
+                get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
+            ), titleVisibility: .visible, presenting: pendingDeletion) { playlist in
+                Button("Delete playlist", role: .destructive) {
+                    save(candidate: lists.filter { $0.id != playlist.id })
+                    pendingDeletion = nil
+                }
+            } message: { playlist in
+                Text("\(playlist.name) will be removed. Its music stays in Library.")
             }
-        }.navigationTitle("Playlists").soundlySurface().disabled(busy)
             .onAppear { reload() }
             .task {
                 guard !didOpenEntryPoint, let entryPoint else { return }
@@ -124,8 +148,9 @@ struct PlaylistsView:View {
                 do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
                 didOpenEntryPoint = true
                 switch entryPoint {
-                case .create: naming = true
+                case .create: showCreator = true; naming = true
                 case .importFile: importing = true
+                case .open: break
                 }
             }
             .onChange(of: stored) { _, _ in reload() }
@@ -179,25 +204,156 @@ struct PlaylistsView:View {
                 }
             }
     }
+    private var playlistList: some View {
+        let catalog = tracksByHash
+        let pinnedIDs = PlaylistPins.saved(savedPins)
+        let pins = Set(pinnedIDs)
+        let matches = lists.filter { search.isEmpty || $0.name.localizedStandardContains(search) }
+        let byID = Dictionary(uniqueKeysWithValues: matches.map { ($0.id, $0) })
+        let pinned = pinnedIDs.compactMap { byID[$0] }
+        let others = matches.filter { !pins.contains($0.id) }
+        return List {
+            if showCreator || lists.isEmpty {
+                Section("New playlist") {
+                    TextField("Playlist name", text: $name).focused($naming).accessibilityIdentifier("playlistName")
+                        .onSubmit(createPlaylist)
+                    Button("Create playlist", action: createPlaylist)
+                        .accessibilityIdentifier("createPlaylist")
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 200)
+                }
+            }
+            if !pinned.isEmpty {
+                Section("Pinned") {
+                    ForEach(pinned) { list in playlistRow(list, artwork: list.firstArtwork(in: catalog), pinned: true) }
+                }
+            }
+            if !others.isEmpty {
+                Section("Your playlists") {
+                    ForEach(others) { list in playlistRow(list, artwork: list.firstArtwork(in: catalog), pinned: false) }
+                }
+            }
+            if matches.isEmpty && !search.isEmpty {
+                ContentUnavailableView.search(text: search)
+            }
+            Section("Manage") {
+                Button("Import playlists", systemImage: "square.and.arrow.down") { importing = true }
+                Button("Export playlists", systemImage: "square.and.arrow.up") {
+                    exportJSON(lists, named: "Soundly-playlists")
+                }.disabled(lists.isEmpty)
+                if busy { ProgressView("Reading playlist…") }
+                if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            }
+        }.navigationTitle("Playlists")
+            .navigationDestination(item: $selectedID) { id in
+                if let list = lists.first(where: { $0.id == id }) { playlistDetail(binding(for: list)) }
+                else { ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list").navigationTitle("Playlist") }
+            }
+            .searchable(text: $search, prompt: "Find a playlist")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("New playlist", systemImage: "plus") {
+                        showCreator = true
+                        naming = true
+                    }.accessibilityIdentifier("playlistNewButton")
+                }
+            }
+    }
+
+    private func createPlaylist() {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title.count <= 200 else { return }
+        if save(candidate: lists + [LocalPlaylist(name: title)]) {
+            name = ""
+            naming = false
+            showCreator = false
+            search = ""
+        }
+    }
+
+    private func binding(for list: LocalPlaylist) -> Binding<LocalPlaylist> {
+        Binding {
+            lists.first(where: { $0.id == list.id }) ?? list
+        } set: { changed in
+            if let index = lists.firstIndex(where: { $0.id == list.id }) { lists[index] = changed }
+        }
+    }
+
+    private func playlistRow(_ list: LocalPlaylist, artwork: String?, pinned: Bool) -> some View {
+        Button {
+            selectedID = list.id
+        } label: {
+            HStack(spacing: 12) {
+                CoverView(artwork: artwork, size: 54)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(list.name).font(.headline).foregroundStyle(.primary)
+                    Text("\(list.hashes.count) tracks").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.tint) }
+                Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }.padding(.vertical, 3).contentShape(Rectangle())
+                .accessibilityElement(children: .combine).accessibilityLabel(list.name)
+        }.buttonStyle(.plain).contextMenu {
+            pinAction(list, pinned: pinned)
+            Button("Duplicate playlist", systemImage: "plus.square.on.square") {
+                var copy = list
+                copy.id = UUID()
+                copy.name = String(list.name.prefix(193)) + " (Copy)"
+                save(candidate: lists + [copy])
+            }
+        }.swipeActions(edge: .leading, allowsFullSwipe: false) {
+            pinAction(list, pinned: pinned).tint(.indigo)
+        }.swipeActions(allowsFullSwipe: false) {
+            Button("Delete playlist", systemImage: "trash", role: .destructive) {
+                pendingDeletion = list
+            }
+        }
+    }
+
+    private func pinAction(_ list: LocalPlaylist, pinned: Bool) -> some View {
+        Button(pinned ? "Unpin from Library" : "Pin to Library", systemImage: pinned ? "pin.slash" : "pin") {
+            var ids = PlaylistPins.saved(savedPins)
+            if ids.contains(list.id) { ids.removeAll { $0 == list.id } }
+            else {
+                guard ids.count < PlaylistPins.limit else { pinLimit = true; return }
+                ids.append(list.id)
+            }
+            savedPins = PlaylistPins.encoded(ids)
+        }.accessibilityIdentifier("playlistPinToggle")
+    }
+
     private func playlistDetail(_ binding: Binding<LocalPlaylist>) -> some View {
         let list = binding.wrappedValue
+        let tracks = tracksByHash
+        let queue = list.hashes.compactMap { tracks[$0] }
+        let pinned = PlaylistPins.saved(savedPins).contains(list.id)
         return List {
             Section {
+                HStack(spacing: 14) {
+                    CoverView(artwork: list.firstArtwork(in: tracks), size: 70)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(list.hashes.count) tracks").font(.headline)
+                        if pinned { Label("Pinned to Library", systemImage: "pin.fill").font(.caption).foregroundStyle(.tint) }
+                    }
+                    Spacer()
+                    pinAction(list, pinned: pinned).labelStyle(.iconOnly)
+                        .buttonStyle(.glass).frame(minWidth: 44, minHeight: 44)
+                }
                 HStack(spacing: 12) {
                     Button("Play", systemImage: "play.fill") { play(list, shuffled: false) }
                     Button("Shuffle", systemImage: "shuffle") { play(list, shuffled: true) }
                 }
                 .buttonStyle(.glass)
-                .disabled(!resolved(list).contains(where: \.available))
+                .disabled(!queue.contains(where: \.available))
                 Button("Add songs", systemImage: "plus") { addingTracks = list }
                     .accessibilityIdentifier("playlistAddSongs")
             }
-            let tracks = tracksByHash
             Section("Tracks · \(list.hashes.count)") {
                 ForEach(Array(list.hashes.enumerated()),id:\.offset) { _,hash in
                     if let song = tracks[hash] {
                         Button {
-                            playback.play(song, within: resolved(list))
+                            playback.play(song, within: queue, shuffle: false)
                         } label: {
                             HStack(spacing: 12) {
                                 PlaylistSongLabel(song: song)
@@ -257,13 +413,6 @@ struct PlaylistsView:View {
                     return save(candidate: updated)
                 }
             }
-    }
-
-    private func artwork(for list: LocalPlaylist, in tracks: [String: Song]) -> String? {
-        for hash in list.hashes {
-            if let artwork = tracks[hash]?.artwork { return artwork }
-        }
-        return nil
     }
 
     private var catalog:[M3UCatalogItem] { songs.map { M3UCatalogItem(hash:$0.fileHash,filename:$0.filename,title:$0.title,artist:$0.artist) } }
@@ -389,6 +538,10 @@ struct PlaylistsView:View {
             _ = try PlaylistExchange.saved(stored)
             let updated = candidate ?? lists
             stored = try PlaylistExchange.encode(updated)
+            let pins = PlaylistPins.saved(savedPins)
+            let ids = Set(updated.map(\.id))
+            let kept = pins.filter { ids.contains($0) }
+            if kept != pins { savedPins = PlaylistPins.encoded(kept) }
             lists = updated
             detailMessage = nil
             return true
