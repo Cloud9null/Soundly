@@ -78,6 +78,29 @@ final class ExpansionTests:XCTestCase {
         XCTAssertEqual(bypassed.signalPath.snapshot.processing,.bypassed)
         await audio.stop()
     }
+    func testUSBGuardChecksObservedPCMFormatAndGain() throws {
+        let source = try PCMFormat(sampleRate: 96_000, channels: 2, bitDepth: 24, representation: .signedInteger)
+        let client = try PCMFormat(sampleRate: 96_000, channels: 2, bitDepth: 32, representation: .floatingPoint)
+        var report = LiveSignalPath()
+        report.graphPath = .direct
+        report.outputNodeInput = client
+        report.snapshot = SignalPathSnapshot(source: source, sourceIsLossless: true, decoderOutput: client,
+                                            engineOutput: client, processing: .bypassed, engineGain: 1,
+                                            sessionIsActive: true, sessionSampleRate: 96_000, sessionChannels: 2,
+                                            route: .usbAudio, deviceOutput: client)
+        XCTAssertNil(AudioOutputPolicyError.rejection(for: report))
+        report.snapshot.deviceOutput = source
+        XCTAssertEqual(AudioOutputPolicyError.rejection(for: report), .formatChanged)
+        report.snapshot.deviceOutput = client
+        report.snapshot.engineGain = 0.8
+        XCTAssertEqual(AudioOutputPolicyError.rejection(for: report), .directPathUnavailable)
+        report.snapshot.engineGain = 1
+        report.snapshot.sessionSampleRate = 48_000
+        XCTAssertEqual(AudioOutputPolicyError.rejection(for: report), .rateMismatch(96_000, 48_000, 96_000))
+        report.snapshot.route = .bluetoothA2DP
+        XCTAssertEqual(AudioOutputPolicyError.rejection(for: report), .usbRequired)
+    }
+
     func testPinnedPlaylistsRetainOrderAndIgnoreInvalidStorage() throws {
         let ids = (0..<8).map { _ in UUID() }
         let data = try JSONEncoder().encode([ids[0], ids[0]] + Array(ids.dropFirst()))

@@ -106,7 +106,7 @@ struct AudioSettingsView: View {
                     Button("Restore default settings") { settings = AudioSettings() }
                 }
             } header: { Text("Signal integrity") } footer: {
-                Text("Integrity mode requests the source rate and bypasses EQ. The optional USB guard waits for a compatible lossless source, matched sample rate and channels, and a direct engine path.")
+                Text("Integrity mode requests the source rate and bypasses EQ. The USB guard also checks the PCM formats, channel count and unity app gain once the engine starts. Physical sample identity requires an external capture.")
             }
 
             Section {

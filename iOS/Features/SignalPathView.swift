@@ -14,6 +14,10 @@ struct SignalPathView: View {
                 Label(report.rateSummary,systemImage:"waveform.path").font(.headline).accessibilityIdentifier("rateSummary")
                 Text(report.rateComparison).font(.subheadline.monospaced()).accessibilityIdentifier("outputRateComparison")
                 outputSummary
+                if let rejection = report.nativeUSBRejection {
+                    Label(rejection, systemImage: "exclamationmark.shield")
+                        .font(.footnote.weight(.medium)).foregroundStyle(.orange)
+                }
                 integrityChecks
                 if showsAudioSettings {
                     NavigationLink {
@@ -96,10 +100,17 @@ struct SignalPathView: View {
                            snapshot.processing == .bypassed ? "Bypassed" : snapshot.processing == .applied ? "Active" : "Unknown")
             LabeledContent("App gain", value: active ? snapshot.engineGain.map { $0 == 1 ? "Unity" : "Adjusted" } ?? "Unknown" : "Unknown")
             LabeledContent("Main mixer", value: active ? mixerCheck : "Unknown")
-            LabeledContent("USB guard", value: playback.settings.enforcesNativeUSB ? "Required" : "Off")
+            LabeledContent("USB guard", value: usbCheck)
             LabeledContent("Physical sample comparison", value: "Requires external capture")
         }.font(.subheadline).padding(16)
             .background(.tint.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var usbCheck: String {
+        guard playback.settings.enforcesNativeUSB else { return "Off" }
+        if report.nativeUSBRejection != nil { return "Playback held" }
+        guard snapshot.sessionIsActive else { return "Awaiting playback" }
+        return AudioOutputPolicyError.rejection(for: report) == nil ? "iOS checks passed" : "Route does not qualify"
     }
 
     private var mixerCheck: String {

@@ -4,6 +4,7 @@ import AVFoundation
 struct LiveSignalPath: Sendable {
     var snapshot = SignalPathSnapshot()
     var source = SourceAudioInfo()
+    var nativeUSBRejection: String?
     var systemVolume: Float?
     var requestedBuffer: TimeInterval?
     var bufferRequestNote: String?

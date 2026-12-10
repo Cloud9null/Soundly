@@ -44,6 +44,7 @@ actor AudioTransport {
     private var attached = false
     private var configured = false
     private var rateRequestNote: String?
+    private var nativeUSBRejection: String?
     private var graphPath = AudioGraphPath.unknown
     private var requestedRate: Double?
     private var requestedBuffer: TimeInterval?
@@ -67,7 +68,7 @@ actor AudioTransport {
         guard source.length > 0, source.processingFormat.channelCount > 0,
               source.processingFormat.sampleRate > 0 else { throw CocoaError(.fileReadCorruptFile) }
         if active { try AVAudioSession.sharedInstance().setActive(false); active = false }
-        configured = false; rateRequestNote = nil
+        configured = false; rateRequestNote = nil; nativeUSBRejection = nil
         graphPath = .unknown; requestedRate = nil; requestedBuffer = nil; bufferRequestNote = nil
         sourceInfo = try SourceFormatInspector.inspect(source,url:url)
         file = source
@@ -166,42 +167,33 @@ actor AudioTransport {
                 try configureOutput(file)
             }
         }
-        if settings.enforcesNativeUSB {
-            try verifyNativeUSB()
-        }
+        nativeUSBRejection = nil
+        if settings.enforcesNativeUSB { try verifyNativeUSB() }
         try engine.start()
+        if settings.enforcesNativeUSB {
+            do { try verifyNativeUSB() }
+            catch {
+                engine.stop()
+                throw error
+            }
+        }
         schedule()
         player.play(); playing = true
     }
 
     private func verifyNativeUSB() throws {
-        let session = AVAudioSession.sharedInstance()
-        let outputs = session.currentRoute.outputs
-        guard outputs.count == 1, outputs.first?.portType == .usbAudio else {
-            throw AudioOutputPolicyError.usbRequired
-        }
-        guard sourceInfo.lossless == true, let source = sourceInfo.pcm, let depth = source.bitDepth,
-              (source.representation == .signedInteger && depth <= 24)
-              || (source.representation == .floatingPoint && depth == 32) else {
-            throw AudioOutputPolicyError.sourceUnsupported
-        }
-        let hardware = engine.outputNode.outputFormat(forBus: 0)
-        guard session.sampleRate == source.sampleRate, hardware.sampleRate == source.sampleRate else {
-            throw AudioOutputPolicyError.rateMismatch(source.sampleRate, session.sampleRate, hardware.sampleRate)
-        }
-        guard session.outputNumberOfChannels == source.channels, Int(hardware.channelCount) == source.channels,
-              graphPath == .direct else {
-            throw AudioOutputPolicyError.directPathUnavailable
-        }
+        let report = observation().signalPath
+        if let rejection = AudioOutputPolicyError.rejection(for: report) { throw rejection }
     }
 
-    func holdAfterPolicyRejection() {
+    func holdAfterPolicyRejection(_ rejection: AudioOutputPolicyError) {
         pause()
         engine.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         active = false
         configured = false
         graphPath = .unknown
+        nativeUSBRejection = rejection.localizedDescription
     }
 
     private func schedule() {
@@ -242,6 +234,7 @@ actor AudioTransport {
         generation &+= 1; player.stop(); engine.stop(); offset = 0; playing = false; ended = false
         try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
         active = false
+        nativeUSBRejection = nil
     }
     func resetServices() {
         stop(); engine = AVAudioEngine(); player = AVAudioPlayerNode(); file = nil; sourceInfo = SourceAudioInfo(); attached = false; configured = false; graphPath = .unknown; requestedRate = nil; requestedBuffer = nil; originalBuffer = nil; bufferRequestNote = nil
@@ -250,6 +243,7 @@ actor AudioTransport {
         var value = AudioObservation()
         value.rateRequestNote = rateRequestNote
         value.signalPath.source = sourceInfo
+        value.signalPath.nativeUSBRejection = nativeUSBRejection
         value.signalPath.graphPath = graphPath
         value.signalPath.requestedRate = requestedRate
         value.signalPath.requestedBuffer = requestedBuffer
@@ -295,9 +289,33 @@ actor AudioTransport {
     }
 }
 
-enum AudioOutputPolicyError: LocalizedError {
-    case usbRequired, sourceUnsupported, directPathUnavailable
+enum AudioOutputPolicyError: LocalizedError, Equatable {
+    case usbRequired, sourceUnsupported, directPathUnavailable, formatChanged
     case rateMismatch(Double, Double, Double)
+
+    static func rejection(for report: LiveSignalPath) -> Self? {
+        let snapshot = report.snapshot
+        guard snapshot.sessionIsActive, snapshot.route == .usbAudio else { return .usbRequired }
+        guard snapshot.sourceIsLossless == true, let source = snapshot.source, let depth = source.bitDepth,
+              (source.representation == .signedInteger && depth <= 24)
+              || (source.representation == .floatingPoint && depth == 32) else {
+            return .sourceUnsupported
+        }
+        guard let rate = snapshot.sessionSampleRate, let output = snapshot.deviceOutput,
+              let decoder = snapshot.decoderOutput, let input = report.outputNodeInput else {
+            return .directPathUnavailable
+        }
+        guard rate == source.sampleRate, output.sampleRate == source.sampleRate,
+              decoder.sampleRate == source.sampleRate, input.sampleRate == source.sampleRate else {
+            return .rateMismatch(source.sampleRate, rate, output.sampleRate)
+        }
+        guard report.graphPath == .direct, snapshot.processing == .bypassed, snapshot.engineGain == 1,
+              snapshot.sessionChannels == source.channels, output.channels == source.channels,
+              input.channels == source.channels, decoder.channels == source.channels else { return .directPathUnavailable }
+        guard decoder == input, input == output, decoder.representation == .floatingPoint,
+              decoder.bitDepth == 32 else { return .formatChanged }
+        return nil
+    }
 
     var errorDescription: String? {
         switch self {
@@ -309,7 +327,9 @@ enum AudioOutputPolicyError: LocalizedError {
             String(format: "USB rate mismatch. Source %.1f kHz · iOS session %.1f kHz · output interface %.1f kHz.",
                    source / 1000, session / 1000, interface / 1000)
         case .directPathUnavailable:
-            "The USB guard requires matching channel counts and a compatible direct playback path."
+            "The USB guard requires matching channel counts, unity app gain and a direct playback path."
+        case .formatChanged:
+            "The USB guard detected different PCM formats at the decoder or the iOS output interface."
         }
     }
 }

@@ -41,7 +41,8 @@ import XCTest
         capture(app,"Live quality report — simulator observations")
         app.buttons["closeQuality"].tap()
         app.buttons["openQueue"].tap()
-        XCTAssertTrue(app.navigationBars["Queue"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.descendants(matching: .any)["inlineQueue"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["transportToggle"].isHittable)
         XCTAssertTrue(app.staticTexts["Reference 3"].exists)
         capture(app,"Numbered playback queue")
     }

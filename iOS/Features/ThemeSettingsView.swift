@@ -4,6 +4,8 @@ enum ThemePair: String, CaseIterable, Identifiable {
     case coast = "Coast", studio = "Studio", desert = "Desert", bloom = "Bloom"
     case woodland = "Woodland", dusk = "Dusk", frost = "Frost", monochrome = "Monochrome"
 
+    case tide = "Tide", amber = "Amber", orchid = "Orchid"
+
     var id: String { rawValue }
     var day: SoundlyTheme {
         switch self {
@@ -15,6 +17,9 @@ enum ThemePair: String, CaseIterable, Identifiable {
         case .dusk: .lilac
         case .frost: .mist
         case .monochrome: .porcelain
+        case .tide: .glacier
+        case .amber: .pearl
+        case .orchid: .iris
         }
     }
     var night: SoundlyTheme {
@@ -27,6 +32,9 @@ enum ThemePair: String, CaseIterable, Identifiable {
         case .dusk: .amethyst
         case .frost: .midnight
         case .monochrome: .oled
+        case .tide: .lagoon
+        case .amber: .espresso
+        case .orchid: .mulberry
         }
     }
     func theme(for scheme: ColorScheme) -> SoundlyTheme { scheme == .dark ? night : day }

@@ -65,7 +65,7 @@ struct RootView: View {
                     Button { playback.next() } label: { Image(systemName:"forward.end.fill").frame(width:44,height:44).contentShape(Rectangle()) }
                         .accessibilityLabel("Next")
                 }
-            }.buttonStyle(.plain).foregroundStyle(.primary).padding(.horizontal,14).padding(.vertical,8)
+            }.buttonStyle(.plain).foregroundStyle(.primary).padding(.horizontal, 12).padding(.vertical, 5)
     }
     private func select(_ song: Song, within songs: [Song], shuffle: Bool? = nil) {
         playback.play(song, within: songs, shuffle: shuffle)
@@ -261,24 +261,24 @@ struct LibraryView: View {
     }
 
     private var recentShelf: some View {
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 14) {
-                ForEach(recentAlbums) { song in
-                    NavigationLink {
-                        SongResults(search: "", mode: "Albums", favorites: false, availableOnly: false,
-                                    artworkGrid: false, sort: .album, album: AlbumKey(title: song.album, artist: song.albumArtist),
-                                    select: select)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            CoverView(artwork: song.artwork, size: 128)
-                            Text(song.album.isEmpty ? "Unknown Album" : song.album)
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                            Text(song.albumArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }.frame(width: 128, alignment: .leading)
-                    }.buttonStyle(.plain)
-                }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14)], alignment: .leading, spacing: 16) {
+            ForEach(recentAlbums) { song in
+                NavigationLink {
+                    SongResults(search: "", mode: "Albums", favorites: false, availableOnly: false,
+                                artworkGrid: false, sort: .album, album: AlbumKey(title: song.album, artist: song.albumArtist),
+                                select: select)
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        GeometryReader { geometry in
+                            CoverView(artwork: song.artwork, size: geometry.size.width, cornerRadius: 16)
+                        }.aspectRatio(1, contentMode: .fit)
+                        Text(song.album.isEmpty ? "Unknown Album" : song.album)
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                        Text(song.albumArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain)
             }
-        }.scrollIndicators(.hidden)
+        }.accessibilityIdentifier("recentAlbumsGrid")
     }
 }
 
@@ -799,7 +799,7 @@ struct SettingsView: View {
                 Text("Music stays on this device. Optional LRCLIB lookup runs only when requested. Imported music is excluded from device backups.").font(.footnote)
             }
             Section("About") {
-                LabeledContent("Version",value:"0.18.0 (18)")
+                LabeledContent("Version",value:"0.19.0 (19)")
                 Text("Built with Apple frameworks. No third-party runtime code.")
             }
         }.soundlySurface().navigationTitle("Settings")

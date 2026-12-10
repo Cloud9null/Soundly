@@ -172,7 +172,7 @@ final class PlaybackController {
             var succeeded = false
             do { try await action(); succeeded = true }
             catch let policy as AudioOutputPolicyError {
-                await transport.holdAfterPolicyRejection()
+                await transport.holdAfterPolicyRejection(policy)
                 if token == self.revision { self.error = policy.localizedDescription }
             } catch {
                 await transport.stop()
@@ -181,7 +181,10 @@ final class PlaybackController {
             guard token == revision else { return }
             audio = await transport.observation()
             busy = false
-            if succeeded { onSuccess?() }
+            if succeeded {
+                if audio.playing { error = nil }
+                onSuccess?()
+            }
             updateSystemMetadata(); persist()
             if let pending = pendingRouteChange { pendingRouteChange = nil; routeChanged(pending) }
         }

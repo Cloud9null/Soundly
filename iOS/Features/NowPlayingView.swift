@@ -29,10 +29,13 @@ struct NowPlayingView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                if lyrics {
+                if lyrics || queue {
                     VStack(spacing: 0) {
-                        LyricsView(showArtwork: { setLyrics(false) })
-                            .layoutPriority(1)
+                        if queue {
+                            QueueView(showArtwork: { setQueue(false) }).layoutPriority(1)
+                        } else {
+                            LyricsView(showArtwork: { setLyrics(false) }).layoutPriority(1)
+                        }
                         playbackDeck.fixedSize(horizontal: false, vertical: true)
                     }.padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 6)
                         .frame(maxWidth: 590)
@@ -69,11 +72,6 @@ struct NowPlayingView: View {
                 }
             }.presentationDetents([.large]).presentationDragIndicator(.visible)
         }
-        .sheet(isPresented:$queue) {
-            NavigationStack {
-                QueueView().toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { queue = false } } }
-            }.presentationDragIndicator(.visible)
-        }
         .fullScreenCover(isPresented:$artwork) { ArtworkFullscreen(artwork:playback.current?.artwork) }
         .onChange(of:playback.audio.elapsed) { _, value in if !dragging { position = value } }
         .task(id:playback.current?.id) { position = playback.audio.elapsed; favorite = songModel()?.favorite ?? false }
@@ -86,7 +84,7 @@ struct NowPlayingView: View {
             .padding(.horizontal, layout == .studio ? 14 : 0)
             .background {
                 if layout == .studio {
-                    RoundedRectangle(cornerRadius: 22).fill(.regularMaterial)
+                    Color.clear.glassEffect(.regular, in: .rect(cornerRadius: 22))
                 }
             }
             .accessibilityElement(children: .contain).accessibilityIdentifier("playbackDeck")
@@ -114,6 +112,14 @@ struct NowPlayingView: View {
     private func setLyrics(_ visible: Bool) {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.34)) {
             lyrics = visible
+            if visible { queue = false }
+        }
+    }
+
+    private func setQueue(_ visible: Bool) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+            queue = visible
+            if visible { lyrics = false }
         }
     }
 
@@ -134,8 +140,9 @@ struct NowPlayingView: View {
                 surface
                 if backdrop == "Artwork",let key = playback.current?.artwork, !reduceTransparency {
                     CoverView(artwork:key,size:max(geometry.size.width,geometry.size.height),cornerRadius:0)
-                        .blur(radius:70).opacity(colorScheme == .dark ? 0.45 : 0.16)
-                    (colorScheme == .dark ? Color.black.opacity(0.28) : Color.white.opacity(0.48))
+                        .blur(radius: 66).opacity(colorScheme == .dark ? 0.58 : 0.32)
+                    LinearGradient(colors: [surface.opacity(0.08), surface.opacity(0.76)],
+                                   startPoint: .top, endPoint: .bottom)
                 } else if let colors = PlayerBackdrop.colors(backdrop), !reduceTransparency {
                     LinearGradient(colors:colors.map { $0.opacity(colorScheme == .dark ? 0.5 : 0.18) },startPoint:.topLeading,endPoint:.bottomTrailing)
                     RadialGradient(colors:[Color.accentColor.opacity(0.16),.clear],center:.topTrailing,startRadius:10,endRadius:500)
@@ -145,7 +152,7 @@ struct NowPlayingView: View {
     }
     private var header:some View {
         HStack {
-            Button { dismiss() } label: { Image(systemName:"chevron.down").font(.title3.weight(.semibold)).frame(width:44,height:44).contentShape(Rectangle()).glassEffect(in:.circle) }
+            Button { dismiss() } label: { Image(systemName:"chevron.down").font(.title3.weight(.semibold)).frame(width:44,height:44).contentShape(Rectangle()).glassEffect(.regular.interactive(), in: .circle) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Done").accessibilityIdentifier("nowPlayingDone")
             Spacer()
             VStack(spacing:2) {
@@ -174,7 +181,7 @@ struct NowPlayingView: View {
                     Text(qualityLabel).lineLimit(1).minimumScaleFactor(0.8)
                     Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold))
                 }.font(.caption.weight(.medium)).padding(.vertical,7).padding(.horizontal,10)
-                    .glassEffect(in:.capsule)
+                    .glassEffect(.regular.interactive(), in: .capsule)
             }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Audio quality and signal path")
                 .accessibilityValue(qualityLabel)
                 .accessibilityIdentifier("audioQualityButton")
@@ -255,7 +262,8 @@ struct NowPlayingView: View {
             Spacer()
             SystemRoutePicker().frame(width:44,height:44).accessibilityLabel("Choose audio output")
             Spacer()
-            iconButton("Queue",symbol:"list.bullet",id:"openQueue") { queue = true }
+            iconButton("Queue", symbol: "list.bullet", id: "openQueue", active: queue) { setQueue(!queue) }
+                .accessibilityValue(queue ? "Showing queue" : "Hidden")
             Spacer()
             Menu {
                 Button("Player appearance",systemImage:"paintpalette") { visualizerSettings = true }
@@ -278,7 +286,8 @@ struct NowPlayingView: View {
             } label: { Image(systemName:"ellipsis").font(.title3).frame(width:44,height:44) }
                 .accessibilityLabel("More playback options").accessibilityIdentifier("playbackMenu")
         }.padding(.horizontal,8).padding(.vertical,8).foregroundStyle(.primary)
-            .glassEffect(in:.capsule).padding(.horizontal,20).padding(.bottom,8)
+            .glassEffect(.regular.tint(Color.accentColor.opacity(0.12)), in: .capsule)
+            .padding(.horizontal, 20).padding(.bottom, 8)
     }
     private func iconButton(_ title:String,symbol:String,id:String,active:Bool = false,action:@escaping()->Void)->some View {
         Button(action:action) {
@@ -320,23 +329,55 @@ struct ArtworkFullscreen:View {
 }
 
 struct QueueView: View {
+    let showArtwork: () -> Void
     @Environment(PlaybackController.self) private var playback
+
     var body: some View {
-        List {
-            Section {
-                ForEach(Array(playback.queue.tracks.enumerated()),id:\.element.id) { index, track in
-                    Button { playback.choose(track.id) } label: {
-                        HStack(spacing:12) {
-                            Text("\(index+1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(minWidth:24)
-                            CoverView(artwork:track.artwork,size:44)
-                            VStack(alignment:.leading) { Text(track.title).lineLimit(1); Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                            Spacer()
-                            if track.id == playback.current?.id { Image(systemName:"waveform").foregroundStyle(.tint) }
-                        }
-                    }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Button(action: showArtwork) {
+                    CoverView(artwork: playback.current?.artwork, size: 52)
+                }.buttonStyle(.plain).accessibilityLabel("Show artwork")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Queue").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(playback.current?.title ?? "Nothing playing").font(.headline).lineLimit(2)
                 }
-            } header: { Text("\(playback.queue.tracks.count) songs · "+playback.queue.positionLabel) }
-        }.soundlySurface().navigationTitle("Queue")
+                Spacer(minLength: 0)
+                Image(systemName: "list.bullet").foregroundStyle(.tint).accessibilityHidden(true)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    if playback.queue.tracks.isEmpty {
+                        Text("Play a song to start a queue.").foregroundStyle(.secondary).padding(.vertical)
+                    } else {
+                        Text("Play order").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        ForEach(Array(playback.queue.tracks.enumerated()), id: \.element.id) { index, track in
+                            Button { playback.choose(track.id) } label: {
+                                HStack(spacing: 12) {
+                                    CoverView(artwork: track.artwork, size: 44)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(track.title).foregroundStyle(.primary).lineLimit(1)
+                                        Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                    if track.id == playback.current?.id {
+                                        Image(systemName: "waveform").foregroundStyle(.tint).accessibilityHidden(true)
+                                    } else {
+                                        Text("\(index + 1)").font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary).accessibilityHidden(true)
+                                    }
+                                }.padding(7)
+                                    .background(track.id == playback.current?.id ? Color.accentColor.opacity(0.13) : .clear,
+                                                in: RoundedRectangle(cornerRadius: 12))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                                .accessibilityValue(track.id == playback.current?.id ? "Current track" : "Track \(index + 1)")
+                        }
+                    }
+                }
+            }.scrollIndicators(.hidden)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityElement(children: .contain).accessibilityIdentifier("inlineQueue")
     }
 }
 
