@@ -72,3 +72,40 @@ final class NavigationTests: XCTestCase {
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 }
+
+extension NavigationTests {
+    func testThemeSelectionAndRelaunch() {
+        let app = XCUIApplication()
+        func openThemes() {
+            app.launch()
+            let settings = app.tabBars.buttons["Settings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 10))
+            settings.tap()
+            app.descendants(matching: .any)["themePicker"].firstMatch.tap()
+        }
+        func assertActive(_ name: String) {
+            let current = app.descendants(matching: .any)["activeThemeName"].firstMatch
+            XCTAssertTrue(current.wait(for: \.label, toEqual: name, timeout: 5))
+        }
+        openThemes()
+        app.segmentedControls.buttons["Presets"].tap()
+        app.buttons["pair-Studio"].tap()
+        app.segmentedControls.buttons["Night"].tap()
+        assertActive("Ink")
+        app.buttons["pair-Coast"].tap()
+        assertActive("Ocean")
+        capture(app, "Presets night")
+        app.segmentedControls.buttons["Day"].tap()
+        assertActive("Seafoam")
+        capture(app, "Presets day")
+        app.terminate()
+        openThemes()
+        assertActive("Seafoam")
+        app.segmentedControls.buttons["Auto"].tap()
+        app.segmentedControls.buttons["Single"].tap()
+        app.buttons["theme-light"].tap()
+        assertActive("Light")
+        app.buttons["theme-system"].tap()
+        assertActive("System")
+    }
+}

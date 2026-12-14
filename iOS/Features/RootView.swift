@@ -2,11 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct RootView: View {
-    @AppStorage("theme") private var theme = SoundlyTheme.system.rawValue
-    @AppStorage("appearanceMode") private var themeMode = "Fixed"
-    @AppStorage("themePair") private var themePair: ThemePair = .coast
-    @AppStorage("customDayTheme") private var day: SoundlyTheme = .daylight
-    @AppStorage("customNightTheme") private var night: SoundlyTheme = .ink
+    private var themes = ThemePreferences()
     @AppStorage("openPlayerOnSelection") private var openPlayer = true
     @AppStorage("playbackHaptics") private var haptics = true
     @Environment(\.colorScheme) private var scheme
@@ -15,14 +11,8 @@ struct RootView: View {
     @Environment(\.modelContext) private var context
     private var selected: PlaybackTrack? { playback.current }
     @State private var importer = ImportController()
-    private var appearance: SoundlyTheme {
-        switch themeMode {
-        case "Paired": themePair.theme(for: scheme)
-        case "Custom": scheme == .dark ? night : day
-        default: SoundlyTheme(rawValue: theme) ?? .system
-        }
-    }
-    private var fixedScheme: ColorScheme? { themeMode == "Fixed" ? appearance.scheme : nil }
+    private var appearance: SoundlyTheme { themes.active(system: scheme) }
+    private var fixedScheme: ColorScheme? { themes.preferredScheme }
     var body: some View {
         TabView {
             Tab("Home", systemImage: "house") { NavigationStack { HomeView(select: select) } }
@@ -799,7 +789,7 @@ struct SettingsView: View {
                 Text("Music stays on this device. Optional LRCLIB lookup runs only when requested. Imported music is excluded from device backups.").font(.footnote)
             }
             Section("About") {
-                LabeledContent("Version",value:"0.19.0 (19)")
+                LabeledContent("Version",value:"0.20.0 (20)")
                 Text("Built with Apple frameworks. No third-party runtime code.")
             }
         }.soundlySurface().navigationTitle("Settings")

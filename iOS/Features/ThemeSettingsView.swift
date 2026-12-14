@@ -6,6 +6,14 @@ enum ThemePair: String, CaseIterable, Identifiable {
 
     case tide = "Tide", amber = "Amber", orchid = "Orchid"
 
+    case solar = "Solar"
+    case reef = "Reef"
+    case cherry = "Cherry"
+    case alpine = "Alpine"
+    case cosmos = "Cosmos"
+    case citrus = "Citrus"
+    case denim = "Denim"
+    case velvet = "Velvet"
     var id: String { rawValue }
     var day: SoundlyTheme {
         switch self {
@@ -20,6 +28,14 @@ enum ThemePair: String, CaseIterable, Identifiable {
         case .tide: .glacier
         case .amber: .pearl
         case .orchid: .iris
+        case .velvet: .blush
+        case .denim: .skyline
+        case .citrus: .citron
+        case .cosmos: .periwinkle
+        case .alpine: .willow
+        case .cherry: .sorbet
+        case .reef: .aquamarine
+        case .solar: .apricot
         }
     }
     var night: SoundlyTheme {
@@ -35,9 +51,16 @@ enum ThemePair: String, CaseIterable, Identifiable {
         case .tide: .lagoon
         case .amber: .espresso
         case .orchid: .mulberry
+        case .velvet: .aubergine
+        case .denim: .cobalt
+        case .citrus: .moss
+        case .cosmos: .nebula
+        case .alpine: .spruce
+        case .cherry: .bordeaux
+        case .reef: .abyss
+        case .solar: .ember
         }
     }
-    func theme(for scheme: ColorScheme) -> SoundlyTheme { scheme == .dark ? night : day }
 }
 
 enum PlayerLayout: String, CaseIterable, Identifiable {
@@ -61,78 +84,159 @@ enum PlayerLayout: String, CaseIterable, Identifiable {
     }
 }
 
+enum ThemeLighting: String, CaseIterable {
+    case auto = "Auto", day = "Day", night = "Night"
+
+    var overrideScheme: ColorScheme? {
+        switch self {
+        case .auto: nil
+        case .day: .light
+        case .night: .dark
+        }
+    }
+
+    func resolve(system: ColorScheme, day: SoundlyTheme, night: SoundlyTheme) -> SoundlyTheme {
+        (overrideScheme ?? system) == .dark ? night : day
+    }
+}
+
+enum ThemeMode: String {
+    case fixed = "Fixed", paired = "Paired", custom = "Custom"
+}
+
+// Keep the existing defaults keys and raw values for upgrades.
+struct ThemePreferences: DynamicProperty {
+    @AppStorage("theme") var fixed: SoundlyTheme = .system
+    @AppStorage("appearanceMode") var mode: ThemeMode = .fixed
+    @AppStorage("themePair") var pair: ThemePair = .coast
+    @AppStorage("customDayTheme") var day: SoundlyTheme = .daylight
+    @AppStorage("customNightTheme") var night: SoundlyTheme = .ink
+    @AppStorage("themeLighting") var lighting: ThemeLighting = .auto
+
+    // Auto must release the presentation override so future system changes propagate.
+    var preferredScheme: ColorScheme? { mode == .fixed ? fixed.scheme : lighting.overrideScheme }
+
+    func active(system: ColorScheme) -> SoundlyTheme {
+        switch mode {
+        case .fixed: fixed
+        case .paired: lighting.resolve(system: system, day: pair.day, night: pair.night)
+        case .custom: lighting.resolve(system: system, day: day, night: night)
+        }
+    }
+}
+
 struct ThemeSettingsView: View {
-    @AppStorage("theme") private var theme = SoundlyTheme.system.rawValue
-    @AppStorage("appearanceMode") private var mode = "Fixed"
-    @AppStorage("themePair") private var pair: ThemePair = .coast
-    @AppStorage("customDayTheme") private var day: SoundlyTheme = .daylight
-    @AppStorage("customNightTheme") private var night: SoundlyTheme = .ink
+    private var themes = ThemePreferences()
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Form {
-            Section("Appearance") {
-                Picker("Appearance mode", selection: $mode) {
-                    Text("Single theme").tag("Fixed")
-                    Text("Day & night").tag("Paired")
-                    Text("Custom pair").tag("Custom")
+            Section {
+                Picker("Theme mode", selection: themes.$mode) {
+                    Text("Single").tag(ThemeMode.fixed)
+                    Text("Presets").tag(ThemeMode.paired)
+                    Text("Custom").tag(ThemeMode.custom)
+                }.pickerStyle(.segmented)
+                if themes.mode != .fixed {
+                    Picker("Appearance", selection: themes.$lighting) {
+                        ForEach(ThemeLighting.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
                 }
-                if mode == "Fixed" { fixedTheme }
-                if mode == "Custom" {
-                    Picker("Day theme", selection: $day) {
-                        ForEach(SoundlyTheme.allCases.filter { $0.scheme == .light }) { Text($0.name).tag($0) }
-                    }
-                    Picker("Night theme", selection: $night) {
-                        ForEach(SoundlyTheme.allCases.filter { $0.scheme == .dark }) { Text($0.name).tag($0) }
-                    }
-                    swatches(day, night)
+                let current = themes.active(system: scheme)
+                HStack {
+                    swatch(current)
+                    Text("Active theme")
+                    Spacer()
+                    Text(current.name).foregroundStyle(.secondary)
+                }.accessibilityElement(children: .ignore).accessibilityLabel(current.name)
+                    .accessibilityIdentifier("activeThemeName")
+            } footer: {
+                if themes.mode != .fixed {
+                    Text("Auto follows your iPhone. Day and Night stay selected across presets and custom pairs.")
                 }
             }
-            if mode == "Paired" {
-                Section {
+            if themes.mode == .paired {
+                Section("Day & night palettes") {
                     ForEach(ThemePair.allCases) { option in
-                        Button { pair = option } label: {
+                        Button { themes.pair = option } label: {
                             HStack(spacing: 12) {
-                                swatches(option.day, option.night)
+                                HStack(spacing: 3) {
+                                    swatch(option.day)
+                                    swatch(option.night)
+                                }
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(option.rawValue).font(.headline).foregroundStyle(.primary)
+                                    Text(option.rawValue).font(.headline)
                                     Text(option.day.name + " / " + option.night.name)
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if pair == option { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                            }.frame(minHeight: 48)
-                        }.accessibilityAddTraits(pair == option ? .isSelected : [])
+                                check(themes.pair == option)
+                            }.frame(minHeight: 48).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .accessibilityIdentifier("pair-" + option.rawValue)
+                            .accessibilityAddTraits(themes.pair == option ? .isSelected : [])
                     }
-                } header: { Text("Day & night palettes") } footer: {
-                    Text("The app switches between the two palettes with your iPhone’s appearance.")
                 }
+            } else if themes.mode == .custom {
+                Section("Custom pair") {
+                    editor("Day", .light, themes.$day)
+                    editor("Night", .dark, themes.$night)
+                }
+            } else {
+                Section { row(.system, selection: themes.$fixed) }
+                palette("Day", .light, themes.$fixed)
+                palette("Night", .dark, themes.$fixed)
             }
         }.soundlySurface().navigationTitle("Themes")
     }
 
-    private var fixedTheme: some View {
-        Picker("Theme", selection: $theme) {
-            Text("System").tag(SoundlyTheme.system.rawValue)
-            Section("Light") {
-                ForEach(SoundlyTheme.allCases.filter { $0.scheme == .light }) { Text($0.name).tag($0.rawValue) }
-            }
-            Section("Dark") {
-                ForEach(SoundlyTheme.allCases.filter { $0.scheme == .dark }) { Text($0.name).tag($0.rawValue) }
+    private func editor(_ title: String, _ side: ColorScheme, _ selection: Binding<SoundlyTheme>) -> some View {
+        NavigationLink {
+            List { palette(title, side, selection) }.soundlySurface().navigationTitle(title)
+        } label: {
+            HStack {
+                swatch(selection.wrappedValue)
+                Text(title)
+                Spacer()
+                Text(selection.wrappedValue.name).foregroundStyle(.secondary)
             }
         }
     }
 
-    private func swatches(_ day: SoundlyTheme, _ night: SoundlyTheme) -> some View {
-        HStack(spacing: 2) {
-            swatch(day, symbol: "sun.max.fill")
-            swatch(night, symbol: "moon.fill")
-        }.clipShape(RoundedRectangle(cornerRadius: 11))
-            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(0.12)) }
-            .accessibilityHidden(true)
+    private func palette(_ title: String, _ side: ColorScheme, _ selection: Binding<SoundlyTheme>) -> some View {
+        Section {
+            ForEach(SoundlyTheme.allCases.filter { $0.scheme == side }) { theme in
+                row(theme, selection: selection)
+            }
+        } header: { Text(title) }
     }
 
-    private func swatch(_ theme: SoundlyTheme, symbol: String) -> some View {
-        Image(systemName: symbol).font(.caption.weight(.semibold)).foregroundStyle(theme.accent)
-            .frame(width: 33, height: 34).background(theme.surface)
+    private func row(_ theme: SoundlyTheme, selection: Binding<SoundlyTheme>) -> some View {
+        let chosen = selection.wrappedValue == theme
+        return Button {
+            selection.wrappedValue = theme
+        } label: {
+            HStack(spacing: 12) {
+                swatch(theme)
+                Text(theme.name)
+                Spacer()
+                check(chosen)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("theme-" + theme.rawValue)
+            .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    @ViewBuilder private func check(_ chosen: Bool) -> some View {
+        if chosen { Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint).accessibilityHidden(true) }
+    }
+
+    private func swatch(_ theme: SoundlyTheme) -> some View {
+        Image(systemName: theme.scheme == nil ? "circle.lefthalf.filled" :
+                (theme.scheme == .dark ? "moon.fill" : "sun.max.fill"))
+            .font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent)
+            .frame(width: 34, height: 36).background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)) }
+            .environment(\.colorScheme, theme.scheme ?? scheme)
+            .accessibilityHidden(true)
     }
 }

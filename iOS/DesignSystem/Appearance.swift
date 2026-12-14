@@ -5,10 +5,18 @@ enum SoundlyTheme: String, CaseIterable, Identifiable {
     case porcelain, mist, linen, matcha, lavender, petal
     case daylight, seafoam, dune, lilac, ink, copper
     case glacier, lagoon, pearl, espresso, iris, mulberry
+    case apricot, ember
+    case aquamarine, abyss
+    case sorbet, bordeaux
+    case willow, spruce
+    case periwinkle, nebula
+    case citron, moss
+    case skyline, cobalt
+    case blush, aubergine
     var id: String { rawValue }
     var name: String { rawValue.capitalized }
     var scheme: ColorScheme? {
-        switch self { case .system: nil; case .light, .ivory, .porcelain, .mist, .linen, .matcha, .lavender, .petal, .daylight, .seafoam, .dune, .lilac, .glacier, .pearl, .iris: .light; default: .dark }
+        switch self { case .system: nil; case .light, .ivory, .porcelain, .mist, .linen, .matcha, .lavender, .petal, .daylight, .seafoam, .dune, .lilac, .glacier, .pearl, .apricot, .aquamarine, .sorbet, .willow, .periwinkle, .citron, .skyline, .blush, .iris: .light; default: .dark }
     }
     var accent: Color {
         switch self {
@@ -32,11 +40,43 @@ enum SoundlyTheme: String, CaseIterable, Identifiable {
         case .espresso: Color(red: 1, green: 0.75, blue: 0.49)
         case .iris: Color(red: 0.37, green: 0.25, blue: 0.70)
         case .mulberry: Color(red: 1, green: 0.62, blue: 0.88)
+        case .apricot: Color(red: 0.639, green: 0.231, blue: 0.051)
+        case .ember: Color(red: 1.000, green: 0.588, blue: 0.396)
+        case .aquamarine: Color(red: 0.000, green: 0.416, blue: 0.451)
+        case .abyss: Color(red: 0.302, green: 0.910, blue: 0.863)
+        case .sorbet: Color(red: 0.722, green: 0.098, blue: 0.282)
+        case .bordeaux: Color(red: 1.000, green: 0.451, blue: 0.584)
+        case .willow: Color(red: 0.129, green: 0.408, blue: 0.286)
+        case .spruce: Color(red: 0.451, green: 0.906, blue: 0.686)
+        case .periwinkle: Color(red: 0.275, green: 0.259, blue: 0.725)
+        case .nebula: Color(red: 0.694, green: 0.631, blue: 1.000)
+        case .citron: Color(red: 0.325, green: 0.400, blue: 0.000)
+        case .moss: Color(red: 0.773, green: 0.929, blue: 0.357)
+        case .skyline: Color(red: 0.000, green: 0.357, blue: 0.725)
+        case .cobalt: Color(red: 0.439, green: 0.714, blue: 1.000)
+        case .blush: Color(red: 0.580, green: 0.133, blue: 0.475)
+        case .aubergine: Color(red: 0.953, green: 0.596, blue: 1.000)
         case .midnight: .indigo; default: .mint
         }
     }
     var surface: Color {
         switch self {
+        case .apricot: Color(red: 1.000, green: 0.949, blue: 0.898)
+        case .ember: Color(red: 0.153, green: 0.086, blue: 0.071)
+        case .aquamarine: Color(red: 0.882, green: 0.980, blue: 0.976)
+        case .abyss: Color(red: 0.012, green: 0.114, blue: 0.153)
+        case .sorbet: Color(red: 1.000, green: 0.925, blue: 0.937)
+        case .bordeaux: Color(red: 0.157, green: 0.051, blue: 0.110)
+        case .willow: Color(red: 0.918, green: 0.965, blue: 0.937)
+        case .spruce: Color(red: 0.035, green: 0.122, blue: 0.098)
+        case .periwinkle: Color(red: 0.933, green: 0.941, blue: 1.000)
+        case .nebula: Color(red: 0.078, green: 0.067, blue: 0.204)
+        case .citron: Color(red: 0.965, green: 0.980, blue: 0.871)
+        case .moss: Color(red: 0.094, green: 0.122, blue: 0.031)
+        case .skyline: Color(red: 0.906, green: 0.953, blue: 1.000)
+        case .cobalt: Color(red: 0.024, green: 0.078, blue: 0.212)
+        case .blush: Color(red: 1.000, green: 0.925, blue: 0.980)
+        case .aubergine: Color(red: 0.149, green: 0.055, blue: 0.180)
         case .system, .light, .dark: Color(uiColor:.systemBackground)
         case .oled: .black
         case .ocean: Color(red:0.025,green:0.09,blue:0.14)
